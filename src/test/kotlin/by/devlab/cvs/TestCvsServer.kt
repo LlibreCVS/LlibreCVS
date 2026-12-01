@@ -44,6 +44,26 @@ object CvsLocator {
         )
     }
 
+    /**
+     * Fails unless [versionOutput] (the output of `cvs --version`) comes from CVS 1.11: other programs named `cvs`,
+     * such as CVSNT, cannot run the throwaway server.
+     */
+    fun requireCvs111(cvs: Path, versionOutput: String) {
+        check(Regex("""\(CVS\) 1\.11\.""").containsMatchIn(versionOutput)) {
+            val version = versionOutput.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: "no output"
+            "$cvs is not cvs 1.11 (it reports: $version) and cannot run the test server. Point the Gradle property " +
+                "$PROPERTY to cvs 1.11 (cvs-msys2), e.g. in ~/.gradle/gradle.properties, or put it first on PATH."
+        }
+    }
+
+    /** Runs `cvs --version` and checks it with [requireCvs111]. */
+    fun requireCvs111(cvs: Path) {
+        val process = ProcessBuilder(cvs.toString(), "--version").redirectErrorStream(true).start()
+        val output = process.inputStream.readBytes().decodeToString()
+        process.waitFor(60, TimeUnit.SECONDS)
+        requireCvs111(cvs, output)
+    }
+
     private fun pathOrNull(text: String): Path? = runCatching { Path.of(text) }.getOrNull()
 }
 
@@ -116,7 +136,8 @@ class TestCvsServer : AutoCloseable, BeforeAllCallback, AfterAllCallback {
 
     fun start() {
         val cvs = CvsLocator.locate()
-        work = Files.createTempDirectory(Files.createDirectories(WORK_ROOT), "server-")
+        CvsLocator.requireCvs111(cvs)
+        work =Files.createTempDirectory(Files.createDirectories(WORK_ROOT), "server-")
         repository = work.resolve("repository")
         temp = Files.createTempDirectory(TEMP_ROOT, "cvs-test-tmp-")
         val home = Files.createDirectories(work.resolve("home"))

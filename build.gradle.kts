@@ -209,6 +209,8 @@ tasks.test {
     val testHome = layout.buildDirectory.dir("test-home").get().asFile
     doFirst { testHome.mkdirs() }
     systemProperty("user.home", testHome.absolutePath)
+    // The cvs 1.11 program that runs the throwaway test server, when PATH finds another one (e.g. CVSNT) first.
+    providers.gradleProperty("librecvs.cvs").orNull?.let { systemProperty("librecvs.cvs", it) }
     // PackagingTest inspects the plugin jar that goes into the distribution.
     val pluginJar = tasks.named<org.jetbrains.intellij.platform.gradle.tasks.ComposedJarTask>("composedJar").flatMap { it.archiveFile }
     inputs.file(pluginJar)

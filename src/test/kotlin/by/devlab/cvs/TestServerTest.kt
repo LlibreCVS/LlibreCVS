@@ -43,6 +43,27 @@ class TestServerTest {
     }
 
     @Test
+    @DisplayName("Unsupported cvs fails the tests clearly")
+    fun unsupportedCvsFailsTheTestsClearly() {
+        val cvsnt = "C:\\Program Files (x86)\\CVSNT\\cvs.exe"
+        val error = assertThrows<IllegalStateException> {
+            CvsLocator.requireCvs111(
+                java.nio.file.Path.of(cvsnt),
+                "\nConcurrent Versions System (CVSNT) 2.5.03 (Scorpio) Build 2382 (client/server)\n",
+            )
+        }
+
+        val message = error.message!!
+        assertTrue(message.contains(cvsnt), message)
+        assertTrue(message.contains("Concurrent Versions System (CVSNT) 2.5.03"), message)
+        assertTrue(message.contains(CvsLocator.PROPERTY), message)
+        CvsLocator.requireCvs111(
+            java.nio.file.Path.of("cvs.exe"),
+            "\nConcurrent Versions System (CVS) 1.11.23 (client/server)\n",
+        )
+    }
+
+    @Test
     @DisplayName("Server processes end with the tests")
     fun serverProcessesEndWithTheTests() {
         val server = TestCvsServer()
