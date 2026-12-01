@@ -127,7 +127,9 @@ public abstract class CvsHandler extends CvsMessagesAdapter{
     }
 
     if (myFilesToProcess != UNKNOWN_COUNT) {
-      getProgress().setFraction((double)myProcessedFiles / (double)myFilesToProcess);
+      // LibreCVS upstream-patch: an operation can report more files than it estimated, and the IDE's indicator rejects
+      // a fraction outside [0, 1] with an error, so the fraction is clamped.
+      getProgress().setFraction(Math.min(1.0, (double)myProcessedFiles / (double)myFilesToProcess));
     }
   }
 

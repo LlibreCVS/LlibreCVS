@@ -131,14 +131,7 @@ public abstract class CvsCommandOperation extends CvsOperation implements IFileI
           throw createVcsExceptionOn(e, null);
         }
 
-        final IProgressViewer progressViewer = new IProgressViewer() {
-
-          @Override
-          public void setProgress(double value) {
-            final ProgressIndicator progressIndicator = ProgressManager.getInstance().getProgressIndicator();
-            if (progressIndicator != null) progressIndicator.setFraction(value);
-          }
-        };
+        final IProgressViewer progressViewer = createIndicatorProgressViewer();
         int count = 0;
         final double step = 1.0 / allCvsRoots.size();
         for (CvsRootProvider cvsRootProvider : allCvsRoots) {
@@ -173,6 +166,22 @@ public abstract class CvsCommandOperation extends CvsOperation implements IFileI
       action.run();
     }
     if (exc[0] != null) throw exc[0];
+  }
+
+  /**
+   * The progress viewer that forwards javacvs progress to the current thread's progress indicator.
+   */
+  public static @NotNull IProgressViewer createIndicatorProgressViewer() {
+    return new IProgressViewer() {
+
+      @Override
+      public void setProgress(double value) {
+        final ProgressIndicator progressIndicator = ProgressManager.getInstance().getProgressIndicator();
+        // LibreCVS upstream-patch: javacvs can count more files than it expected, and the IDE's indicator rejects a
+        // fraction outside [0, 1] with an error, so the fraction is clamped.
+        if (progressIndicator != null) progressIndicator.setFraction(Math.min(1.0, Math.max(0.0, value)));
+      }
+    };
   }
 
   private static VcsException createVcsExceptionOn(Exception e, String cvsRoot) {
