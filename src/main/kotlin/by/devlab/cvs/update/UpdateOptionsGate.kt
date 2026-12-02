@@ -15,9 +15,9 @@ import com.intellij.openapi.vcs.update.UpdateEnvironment
 import java.awt.event.InputEvent
 
 /**
- * Opens the IDE's Update options before an update that would apply a date or a branch/tag saved in the Update
- * settings (owner's request: the saved date silently took the working copy back in time while the dialog stayed
- * hidden). Called from `CvsUpdateEnvironment.validateOptions`, which the IDE runs on the UI thread before every update
+ * Opens the IDE's Update options before an update that would apply a date, a branch/tag or a merge (`update -j`) saved
+ * in the Update settings (owner's request: the saved date silently took the working copy back in time while the dialog
+ * stayed hidden; a saved merge is re-applied the same way). Called from `CvsUpdateEnvironment.validateOptions`, which the IDE runs on the UI thread before every update
  * of CVS roots and before its own options dialog; false stops the update.
  */
 @Service(Service.Level.PROJECT)
@@ -28,7 +28,10 @@ class UpdateOptionsGate(private val project: Project) {
 
     /** Whether the update of [roots] may go on; [environment] supplies the CVS options page of the dialog. */
     fun allowsUpdate(roots: Collection<FilePath>, environment: UpdateEnvironment): Boolean {
-        if (!CvsConfiguration.getInstance(project).UPDATE_DATE_OR_REVISION_SETTINGS.overridesDefault()) return true
+        val configuration = CvsConfiguration.getInstance(project)
+        val saved = configuration.UPDATE_DATE_OR_REVISION_SETTINGS.overridesDefault() ||
+            configuration.MERGING_MODE != CvsConfiguration.DO_NOT_MERGE
+        if (!saved) return true
         if (prompt.ideShowsOptions(project)) return true
         // Through the environment, as the IDE's own dialog does: it then keeps the dialog's Clean copy / Reset sticky.
         val configurable = environment.createConfigurable(roots) ?: return true

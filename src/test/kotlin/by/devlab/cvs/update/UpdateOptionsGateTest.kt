@@ -31,8 +31,8 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Capability cvs-operations, requirements "Update shows its options when a date or tag is saved" and "The saved update
- * date is sent in UTC". The IDE calls `UpdateEnvironment.validateOptions` on the UI thread before every update and
+ * Capability cvs-operations, requirements "Update shows its options when a date or tag is saved", "Update shows its
+ * options when a merge is saved" and "The saved update date is sent in UTC". The IDE calls `UpdateEnvironment.validateOptions` on the UI thread before every update and
  * stops the update when it returns false; the tests call it the same way, then update when it allows.
  */
 @TestApplication
@@ -67,9 +67,13 @@ class UpdateOptionsGateTest {
 
     @AfterEach
     fun resetSettings() {
-        CvsConfiguration.getInstance(project.get()).UPDATE_DATE_OR_REVISION_SETTINGS.apply {
+        val configuration = CvsConfiguration.getInstance(project.get())
+        configuration.UPDATE_DATE_OR_REVISION_SETTINGS.apply {
             USE_DATE = false; USE_BRANCH = false; DATE = ""; BRANCH = ""
         }
+        configuration.MERGING_MODE = CvsConfiguration.DO_NOT_MERGE
+        configuration.MERGE_WITH_BRANCH1_NAME = "HEAD"
+        configuration.MERGE_WITH_BRANCH2_NAME = "HEAD"
     }
 
     /** A working copy of a one-file module with two later commits ("second", then "third") 4 s apart. */
@@ -167,6 +171,37 @@ class UpdateOptionsGateTest {
         assertTrue(prompt.shown.isEmpty(), "no dialog")
         session.update(project.get(), history.root)
         assertEquals("third\n", TestData.text(history.root.resolve(FILE), Charsets.UTF_8))
+    }
+
+    @Test
+    @DisplayName("Saved merge opens the options before the update")
+    fun savedMergeOpensTheOptionsBeforeTheUpdate() {
+        val history = history("gate-merge")
+        CvsConfiguration.getInstance(project.get()).apply {
+            MERGING_MODE = CvsConfiguration.MERGE_WITH_BRANCH; MERGE_WITH_BRANCH1_NAME = "start"
+        }
+        val prompt = TestPrompt()
+        val before = requestCount()
+        prompt.onShow = { prompt.requestsWhenShown = requestCount() }
+
+        assertTrue(validate(history.root, prompt))
+
+        assertEquals(1, prompt.shown.size, "the Update options were shown once")
+        assertEquals(before, prompt.requestsWhenShown, "nothing was sent to the server before the dialog")
+    }
+
+    @Test
+    @DisplayName("No saved merge updates without the options")
+    fun noSavedMergeUpdatesWithoutTheOptions() {
+        val history = history("gate-no-merge")
+        CvsConfiguration.getInstance(project.get()).apply {
+            MERGING_MODE = CvsConfiguration.DO_NOT_MERGE; MERGE_WITH_BRANCH1_NAME = "start"; MERGE_WITH_BRANCH2_NAME = "end"
+        }
+        val prompt = TestPrompt()
+
+        assertTrue(validate(history.root, prompt))
+
+        assertTrue(prompt.shown.isEmpty(), "no dialog")
     }
 
     @Test
