@@ -401,8 +401,10 @@ class BranchStateService(private val project: Project) : Disposable {
         return found
     }
 
+    // The service lookup instead of FileEditorManager.getInstance: compiled against build 263, where the class has a
+    // Kotlin companion, getInstance would go through FileEditorManager.Companion, which builds 261/262 lack.
     private fun selectedFile(): VirtualFile? =
-        if (project.isDisposed) null else FileEditorManager.getInstance(project).selectedFiles.firstOrNull()
+        if (project.isDisposed) null else project.getService(FileEditorManager::class.java).selectedFiles.firstOrNull()
 
     override fun dispose() {
         disposed = true

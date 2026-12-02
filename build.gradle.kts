@@ -124,9 +124,10 @@ intellijPlatform {
             org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel.OVERRIDE_ONLY_API_USAGES,
         )
         ides {
-            current()
-            // The earliest supported line (since-build 261).
+            // One pinned release of each supported line: 2026.1 (since-build 261), 2026.2 and 2026.3 (the build target).
             create("IU", "2026.1.5")
+            create("IU", "2026.2.3")
+            create("IU", "2026.3.0.1")
         }
     }
 }
