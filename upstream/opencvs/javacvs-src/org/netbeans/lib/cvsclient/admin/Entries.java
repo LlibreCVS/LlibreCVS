@@ -19,6 +19,10 @@ import org.netbeans.lib.cvsclient.JavaCvsSrcBundle;
 import org.netbeans.lib.cvsclient.util.BugLog;
 
 import java.io.*;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 
 /**
@@ -99,6 +103,13 @@ public final class Entries {
     FileOutputStream fileOutputStream = new FileOutputStream(tempFile);
     final OutputStreamWriter writer = new OutputStreamWriter(fileOutputStream, charsetName);
     write(writer, lineSeparator);
+    // LibreCVS upstream-patch: the temporary file replaces Entries in one atomic move, so the directory never stays
+    // without Entries (the IDE then took a tracked subdirectory for a separate root). A replace refused while another
+    // process holds Entries open is retried briefly; then the old delete-and-rename runs, which fails on a locked
+    // Entries without deleting it.
+    if (replaceAtomically(tempFile.toPath(), entriesFile.toPath())) {
+      return;
+    }
     if (entriesFile.exists()) {
       if (!entriesFile.delete()) {
         throw new IOException(JavaCvsSrcBundle.message("could.not.delete.file.error.message", entriesFile.getAbsolutePath()));
@@ -106,6 +117,32 @@ public final class Entries {
     }
 
     FileUtil.rename(tempFile, entriesFile);
+  }
+
+  // LibreCVS upstream-patch: see write(File, String, String).
+  private static final int REPLACE_ATTEMPTS = 10;
+  private static final long REPLACE_RETRY_DELAY_MS = 20;
+
+  private static boolean replaceAtomically(Path source, Path target) {
+    for (int attempt = 1; ; attempt++) {
+      try {
+        Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        return true;
+      }
+      catch (AtomicMoveNotSupportedException e) {
+        return false;
+      }
+      catch (IOException e) {
+        if (attempt >= REPLACE_ATTEMPTS) return false;
+      }
+      try {
+        Thread.sleep(REPLACE_RETRY_DELAY_MS);
+      }
+      catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return false;
+      }
+    }
   }
 
   public void write(Writer writer, String lineSeparator) throws IOException {
