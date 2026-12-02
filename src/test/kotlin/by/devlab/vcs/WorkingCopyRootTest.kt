@@ -4,8 +4,12 @@ import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration
 import com.intellij.openapi.vcs.VcsRootChecker
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.junit5.TestApplication
+import by.devlab.cvs.branches.TrackedDirectories
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -16,7 +20,8 @@ import kotlin.io.path.createDirectories
 
 /**
  * Requirements "Working-copy roots follow the CVS entries", "Tracked subdirectories belong to the parent's
- * root" and "Non-ASCII directory names match in the usual CVS encodings" of capability working-copy-detection,
+ * root", "Non-ASCII directory names match in the usual CVS encodings" and "Directory names match regardless of case
+ * where the file system ignores case" of capability working-copy-detection,
  * through the CVS root checker that the plugin registers with the platform.
  */
 @TestApplication
@@ -197,6 +202,42 @@ class WorkingCopyRootTest {
         FakeWorkingCopy.logEntry(top, "A D/src////")
 
         assertFalse(isRoot(src))
+    }
+
+    @Test
+    @DisplayName("Subdirectory whose repository differs in case is not a root")
+    fun subdirectoryWhoseRepositoryDiffersInCaseIsNotARoot() {
+        val top = topWorkingCopy()
+        assumeTrue(Files.exists(top.resolve("cvs")), "needs a case-insensitive file system")
+        val tin = twoSpellings(top)
+
+        assertFalse(isRoot(tin))
+        assertEquals(listOf(tin), TrackedDirectories.of(top))
+    }
+
+    @Test
+    @DisplayName("Subdirectory whose repository differs in case is a root on a case-sensitive file system")
+    fun subdirectoryWhoseRepositoryDiffersInCaseIsARootOnACaseSensitiveFileSystem() {
+        val top = temp.resolve("wc").createDirectories()
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            val fsutil = ProcessBuilder("fsutil", "file", "setCaseSensitiveInfo", top.toString(), "enable")
+                .redirectErrorStream(true).start()
+            fsutil.inputStream.readAllBytes()
+            assumeTrue(fsutil.waitFor() == 0, "fsutil cannot make the directory case-sensitive")
+        }
+        FakeWorkingCopy.write(top, repository, "module")
+        assumeFalse(Files.exists(top.resolve("cvs")), "the directory did not become case-sensitive")
+        val tin = twoSpellings(top)
+
+        assertTrue(isRoot(tin))
+        assertEquals(emptyList<Path>(), TrackedDirectories.of(top))
+    }
+
+    /** A subdirectory `TIN` of [top] with the repository `module/tin`, its parent listing both `TIN` and `tin`. */
+    private fun twoSpellings(top: Path): Path {
+        val tin = FakeWorkingCopy.write(top.resolve("TIN").createDirectories(), repository, "module/tin")
+        Files.writeString(top.resolve("CVS/Entries"), "D/TIN////\nD/tin////\n")
+        return tin
     }
 
     /** The top directory `wc` of a working copy of module `module`. */

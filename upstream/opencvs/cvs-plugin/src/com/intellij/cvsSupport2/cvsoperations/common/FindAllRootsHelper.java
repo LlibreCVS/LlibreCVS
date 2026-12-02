@@ -31,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.charset.Charset;
 import java.util.function.Predicate;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -41,6 +42,7 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import static com.intellij.util.containers.ContainerUtil.map;
@@ -191,33 +193,74 @@ public class FindAllRootsHelper {
     // encoding, UTF-8, the OS encoding) and the name matches if any of them yields it, so Cyrillic names
     // written in UTF-8 or windows-1251 are recognized. A malformed decoding simply does not match.
     String name = directory.getFileName().toString();
-    String entry = "D/" + name + "/";
     byte[] entries = Files.readAllBytes(parent.resolve("CVS/Entries"));
     Path log = parent.resolve("CVS/Entries.Log");
     byte[] logBytes = Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS) ? Files.readAllBytes(log) : new byte[0];
     byte[] parentRepositoryBytes = Files.readAllBytes(parent.resolve("CVS/Repository"));
     byte[] childRepositoryBytes = Files.readAllBytes(directory.resolve("CVS/Repository"));
+    String parentRoot = Files.readString(parent.resolve("CVS/Root"), StandardCharsets.ISO_8859_1).trim();
+    String childRoot = Files.readString(directory.resolve("CVS/Root"), StandardCharsets.ISO_8859_1).trim();
+    if (!parentRoot.equals(childRoot)) return false;
+    // LibreCVS upstream-patch: where the file system ignores case (Windows), the repository may hold two directories
+    // whose names differ only in case; both are checked out into one local directory, whose CVS/Repository ends with
+    // the spelling written last. The entry name and the repository path are then compared without regard to case
+    // (probed only when the exact comparison fails).
+    return continuesParent(name, entries, logBytes, parentRepositoryBytes, childRepositoryBytes, false) ||
+           resolvesRegardlessOfCase(directory) &&
+           continuesParent(name, entries, logBytes, parentRepositoryBytes, childRepositoryBytes, true);
+  }
+
+  // LibreCVS upstream-patch: whether the parent lists the directory `name` and its repository path continues the
+  // parent's, in any candidate encoding; names compared without regard to case if `ignoreCase`, see isTrackedChild.
+  private static boolean continuesParent(@NotNull String name, byte[] entries, byte[] logBytes,
+                                         byte[] parentRepositoryBytes, byte[] childRepositoryBytes, boolean ignoreCase) {
     boolean tracked = false;
     boolean repositoryContinues = false;
     for (Charset charset : adminFileCharsets()) {
       // Entries.Log 里的增删由后条覆盖，避免 update 尚未合并日志时误判。
-      boolean listed = false;
+      Set<String> listed = new HashSet<>();
       for (String line : new String(entries, charset).split("\r?\n")) {
-        if (line.startsWith(entry)) listed = true;
+        String entry = directoryEntry(line);
+        if (entry != null) listed.add(entry);
       }
       for (String line : new String(logBytes, charset).split("\r?\n")) {
-        if (line.startsWith("A " + entry)) listed = true;
-        if (line.startsWith("R " + entry)) listed = false;
+        String entry = line.length() > 2 ? directoryEntry(line.substring(2)) : null;
+        if (entry == null) continue;
+        if (line.startsWith("A ")) listed.add(entry);
+        if (line.startsWith("R ")) listed.remove(entry);
       }
-      tracked |= listed;
+      tracked |= listed.stream().anyMatch(entry -> ignoreCase ? entry.equalsIgnoreCase(name) : entry.equals(name));
       String parentRepository = new String(parentRepositoryBytes, charset).trim();
       String childRepository = new String(childRepositoryBytes, charset).trim();
-      repositoryContinues |= childRepository.equals(parentRepository.replaceAll("/+$", "") + "/" + name);
+      String continuation = parentRepository.replaceAll("/+$", "") + "/" + name;
+      repositoryContinues |= ignoreCase ? childRepository.equalsIgnoreCase(continuation) : childRepository.equals(continuation);
     }
-    if (!tracked) return false;
-    String parentRoot = Files.readString(parent.resolve("CVS/Root"), StandardCharsets.ISO_8859_1).trim();
-    String childRoot = Files.readString(directory.resolve("CVS/Root"), StandardCharsets.ISO_8859_1).trim();
-    return parentRoot.equals(childRoot) && repositoryContinues;
+    return tracked && repositoryContinues;
+  }
+
+  // LibreCVS upstream-patch: the directory name of a `D/<name>/...` entry line, or null.
+  private static String directoryEntry(@NotNull String line) {
+    if (!line.startsWith("D/")) return null;
+    int end = line.indexOf('/', 2);
+    return end > 2 ? line.substring(2, end) : null;
+  }
+
+  // LibreCVS upstream-patch: whether the file system finds `directory` under its path in upper and in lower case,
+  // that is, ignores case there (see isTrackedChild; also used by LibreCVS TrackedDirectories). A path without letters
+  // gives no evidence and counts as exact. The real paths are compared as strings: Path.equals and Files.isSameFile
+  // ignore case on Windows even inside a case-sensitive directory.
+  public static boolean resolvesRegardlessOfCase(@NotNull Path directory) {
+    String path = directory.toAbsolutePath().toString();
+    String upper = path.toUpperCase(Locale.ROOT);
+    String lower = path.toLowerCase(Locale.ROOT);
+    if (upper.equals(path) && lower.equals(path)) return false;
+    try {
+      String real = directory.toRealPath().toString();
+      return real.equals(Path.of(upper).toRealPath().toString()) && real.equals(Path.of(lower).toRealPath().toString());
+    }
+    catch (IOException | SecurityException | InvalidPathException e) {
+      return false;
+    }
   }
 
   // LibreCVS upstream-patch: candidate encodings of CVS admin files, see isTrackedChild.

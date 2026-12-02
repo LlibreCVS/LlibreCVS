@@ -1,6 +1,7 @@
 package by.devlab.cvs.branches
 
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration
+import com.intellij.cvsSupport2.cvsoperations.common.FindAllRootsHelper
 import com.intellij.openapi.application.ApplicationManager
 import java.io.IOException
 import java.nio.charset.Charset
@@ -187,7 +188,7 @@ internal object StickyTag {
  * (`FindAllRootsHelper.isTrackedChild`): listed as `D/<name>/` in `CVS/Entries` or added in `CVS/Entries.Log`
  * (the last log line wins), a working-copy directory itself, on the same `CVS/Root`, and with a repository path that
  * continues the parent's. Names are matched in each usual CVS encoding (the CVS settings' encoding, UTF-8, the OS
- * encoding).
+ * encoding), and without regard to case where the file system ignores case.
  */
 internal object TrackedDirectories {
 
@@ -203,7 +204,7 @@ internal object TrackedDirectories {
         }
         if (children.isEmpty()) return emptyList()
         val listed = listedNames(dir)
-        return children.filter { it.fileName.toString() in listed && continuesParent(dir, it) }.sortedBy { it.toString() }
+        return children.filter { tracks(dir, listed, it) }.sortedBy { it.toString() }
     }
 
     /** Whether [dir] has the administrative files of a CVS working-copy directory. */
@@ -236,7 +237,20 @@ internal object TrackedDirectories {
         return names
     }
 
-    private fun continuesParent(parent: Path, child: Path): Boolean {
+    /**
+     * Whether [parent], listing the directory names [listed], tracks [child]. Where the file system ignores case, a
+     * name and a repository path that differ from the parent's only in case also match (a repository can hold `TIN`
+     * and `tin`, which share one directory there); this is probed only when the exact comparison fails.
+     */
+    private fun tracks(parent: Path, listed: Set<String>, child: Path): Boolean {
+        val name = child.fileName.toString()
+        if (name in listed && continuesParent(parent, child, ignoreCase = false)) return true
+        return listed.any { it.equals(name, ignoreCase = true) } &&
+            FindAllRootsHelper.resolvesRegardlessOfCase(child) &&
+            continuesParent(parent, child, ignoreCase = true)
+    }
+
+    private fun continuesParent(parent: Path, child: Path, ignoreCase: Boolean): Boolean {
         if (!isWorkingCopyDirectory(child)) return false
         return try {
             val parentRoot = Files.readString(parent.resolve("CVS/Root"), Charsets.ISO_8859_1).trim()
@@ -246,8 +260,8 @@ internal object TrackedDirectories {
             val childRepository = bytes(child.resolve("CVS/Repository"))
             val name = child.fileName.toString()
             adminFileCharsets().any { charset ->
-                String(childRepository, charset).trim() ==
-                    String(parentRepository, charset).trim().trimEnd('/') + "/" + name
+                String(childRepository, charset).trim()
+                    .equals(String(parentRepository, charset).trim().trimEnd('/') + "/" + name, ignoreCase)
             }
         } catch (_: IOException) {
             false
