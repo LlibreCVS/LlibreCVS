@@ -10,6 +10,8 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ModuleRootEvent;
+import com.intellij.openapi.roots.ModuleRootListener;
 import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
@@ -46,10 +48,9 @@ public final class CvsRootDiscovery {
   private boolean myActive;
   private boolean myInitialized;
   private boolean myScanScheduled;
-  private boolean myStartUp;
   private long myGeneration;
-  private List<VcsDirectoryMapping> myCompletedMappings;
-  private List<VcsDirectoryMapping> mySuppressedMappings;
+  private Input myCompleted;
+  private Input mySuppressed;
   private List<Path> myPublishedRoots = List.of();
   private List<Path> myNewRoots = List.of();
   private MessageBusConnection myConnection;
@@ -58,6 +59,9 @@ public final class CvsRootDiscovery {
   /** LibreCVS upstream-patch: what a discovery did, for tests (design decision 18). */
   @TestOnly
   public interface TestListener {
+    /** A walk is about to read `directory`. */
+    default void visiting(@NotNull Path directory) { }
+
     /** A walk of `containers` has visited `directories` directories. */
     default void walked(@NotNull List<Path> containers, int directories) { }
 
@@ -83,9 +87,8 @@ public final class CvsRootDiscovery {
       if (myActive || myProject.isDisposed()) return;
       myActive = true;
       myInitialized = false;
-      myStartUp = true;
-      myCompletedMappings = null;
-      mySuppressedMappings = null;
+      myCompleted = null;
+      mySuppressed = null;
       CvsRootDiscoveryState.Result stored = state().getResult();
       myPublishedRoots = stored == null ? List.of() : stored.roots.stream().map(CvsRootScanPlanner::normalize).toList();
       myNewRoots = List.of();
@@ -93,6 +96,11 @@ public final class CvsRootDiscovery {
       myConnection = myProject.getMessageBus().connect(myProject);
       myConnection.subscribe(ProjectLevelVcsManager.VCS_CONFIGURATION_CHANGED,
                              (VcsMappingListener)this::requestScan);
+      // LibreCVS upstream-patch: under the default mapping the walk containers follow the content roots.
+      myConnection.subscribe(ModuleRootListener.TOPIC, new ModuleRootListener() {
+        @Override
+        public void rootsChanged(@NotNull ModuleRootEvent event) { requestScan(); }
+      });
       ProjectLevelVcsManager.getInstance(myProject).runAfterInitialization(() ->
         ApplicationManager.getApplication().invokeLater(() -> {
           if (!isCurrent(generation)) return;
@@ -122,14 +130,15 @@ public final class CvsRootDiscovery {
     if (!myActive || !myInitialized || myProject.isDisposed() || myScanScheduled) return;
     ProjectLevelVcsManager manager = ProjectLevelVcsManager.getInstance(myProject);
     List<VcsDirectoryMapping> mappings = List.copyOf(manager.getDirectoryMappings());
-    if (mappings.equals(myCompletedMappings)) {
+    Input input = new Input(mappings, mappingPaths(mappings));
+    if (input.equals(myCompleted)) {
       // setDirectoryMappings 的平台根刷新可能异步完成；收到映射事件后再标脏一次（只标新发布的根）。
       markRootsDirty(myNewRoots);
       return;
     }
-    if (mappings.equals(mySuppressedMappings)) return;
-    if (mappingPaths(mappings).isEmpty()) return;
-    CvsRootScanPlanner.Plan plan = CvsRootScanPlanner.plan(myStartUp ? state().getResult() : null, mappings, this::mappingPaths);
+    if (input.equals(mySuppressed)) return;
+    if (input.containers().isEmpty()) return;
+    CvsRootScanPlanner.Plan plan = CvsRootScanPlanner.plan(state().getResult(), mappings, this::mappingPaths);
     CvsRootDiscoveryState.Result stored = state().getResult();
     List<Path> storedWalked = stored == null || !plan.incremental
                               ? List.of() : stored.walked.stream().map(CvsRootScanPlanner::normalize).toList();
@@ -171,6 +180,7 @@ public final class CvsRootDiscovery {
             public void onDirectory(@NotNull Path directory, int count, int roots) {
               indicator.setText(CvsBundle.message("progress.text.discovering.cvs.roots", count, roots));
               indicator.setText2(directory.toString());
+              myTestListener.visiting(directory);
             }
           }, path -> {
             VcsDirectoryMapping owner = CvsRootMappings.owner(retained, path);
@@ -209,7 +219,7 @@ public final class CvsRootDiscovery {
       @Override
       public void onSuccess() {
         try {
-          if (!isCurrent(generation) || !mappings.equals(manager.getDirectoryMappings())) return;
+          if (!isCurrent(generation) || !input.equals(currentInput())) return;
           List<VcsDirectoryMapping> expanded = myExpanded;
           if (!CvsRootScanPlanner.sameMappings(expanded, mappings)) {
             myProject.getService(CvsRootMappingHistory.class).record(mappings, expanded);
@@ -218,9 +228,8 @@ public final class CvsRootDiscovery {
           else {
             expanded = mappings;
           }
-          myCompletedMappings = expanded;
-          mySuppressedMappings = null;
-          myStartUp = false;
+          myCompleted = new Input(expanded, mappingPaths(expanded));
+          mySuppressed = null;
           List<Path> fresh = new ArrayList<>(myRoots);
           fresh.removeAll(myPublishedRoots);
           myPublishedRoots = myRoots;
@@ -250,17 +259,24 @@ public final class CvsRootDiscovery {
       }
 
       private void failed() {
-        if (isCurrent(generation)) mySuppressedMappings = mappings;
+        if (isCurrent(generation)) mySuppressed = input;
         finished();
       }
 
       private void finished() {
         myScanScheduled = false;
         // 用户在扫描中改映射时，旧结果作废，自动处理最新配置。取消同一输入不自动重试。
-        if (myActive && (!isCurrent(generation) || !mappings.equals(manager.getDirectoryMappings()) &&
-                         !manager.getDirectoryMappings().equals(myCompletedMappings))) requestScan();
+        if (myActive && (!isCurrent(generation) || !input.equals(currentInput()))) requestScan();
       }
     });
+  }
+
+  /** LibreCVS upstream-patch: what a discovery depends on: the mappings and the walk containers they give. */
+  private record Input(@NotNull List<VcsDirectoryMapping> mappings, @NotNull Set<Path> containers) { }
+
+  private @NotNull Input currentInput() {
+    List<VcsDirectoryMapping> mappings = List.copyOf(ProjectLevelVcsManager.getInstance(myProject).getDirectoryMappings());
+    return new Input(mappings, mappingPaths(mappings));
   }
 
   private static boolean isCvsOwned(@NotNull List<VcsDirectoryMapping> mappings, @NotNull Path root) {
