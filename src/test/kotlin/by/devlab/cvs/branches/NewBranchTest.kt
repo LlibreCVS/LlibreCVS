@@ -211,6 +211,27 @@ class NewBranchTest {
         assertEquals(2, session.workingFiles(a).size, "no file left the working copy")
     }
 
+    @Test
+    @DisplayName("Shelve and Switch for an existing branch in New Branch")
+    fun shelveAndSwitchForAnExistingBranchInNewBranch() {
+        val (a, b) = roots("shelve")
+        session.branch(a.fileName.toString(), "BR_SUB")
+        BranchListService.getInstance(project.get()).set(a, listOf("BR_RELEASE", "BR_SUB"), LOADED_AT)
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        prompts.newBranch = NewBranchRequest("BR_SUB", switch = true)
+        prompts.existing = ExistingBranchChoice.USE
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+
+        val report = creator().create(listOf(a, b))
+
+        println("${prompts.asked}\n${report?.text()}")
+        assertTrue("switch to BR_SUB: {${a.fileName}=1}" in prompts.asked, "${prompts.asked}")
+        assertSticky(a, "BR_SUB")
+        assertSticky(b, "BR_SUB")
+        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+        assertTrue("Shelved as 'LibreCVS: before switch to BR_SUB': restored" in report!!.notes, "${report.notes}")
+    }
+
     private fun creator() = BranchCreator(project.get(), prompts)
 
     /**
