@@ -3,6 +3,7 @@ package com.intellij.cvsSupport2.cvsoperations.common;
 
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.CvsVcs2;
+import com.intellij.cvsSupport2.cvsExecution.CvsOperationActivity;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
@@ -48,12 +49,14 @@ public final class CvsRootDiscovery {
   private boolean myActive;
   private boolean myInitialized;
   private boolean myScanScheduled;
+  private boolean myWaitingForIdle;
   private long myGeneration;
   private Input myCompleted;
   private Input mySuppressed;
   private List<Path> myPublishedRoots = List.of();
   private List<Path> myNewRoots = List.of();
   private MessageBusConnection myConnection;
+  private Disposable myActivation;
   private volatile TestListener myTestListener = new TestListener() { };
 
   /** LibreCVS upstream-patch: what a discovery did, for tests (design decision 18). */
@@ -70,6 +73,9 @@ public final class CvsRootDiscovery {
 
     /** A discovery completed and published `roots`. */
     default void completed(@NotNull List<Path> roots) { }
+
+    /** A discovery starts its background run. */
+    default void started() { }
   }
 
   public CvsRootDiscovery(@NotNull Project project, @NotNull CvsVcs2 vcs) {
@@ -93,6 +99,14 @@ public final class CvsRootDiscovery {
       myPublishedRoots = stored == null ? List.of() : stored.roots.stream().map(CvsRootScanPlanner::normalize).toList();
       myNewRoots = List.of();
       final long generation = ++myGeneration;
+      myActivation = Disposer.newDisposable(myProject, "CVS root discovery");
+      myWaitingForIdle = false;
+      // LibreCVS upstream-patch: requests made while CVS commands run are handled once the last one has ended.
+      CvsOperationActivity.getInstance(myProject).addIdleListener(() -> ApplicationManager.getApplication().invokeLater(() -> {
+        if (!isCurrent(generation) || !myWaitingForIdle) return;
+        myWaitingForIdle = false;
+        scanIfNeeded();
+      }), myActivation);
       myConnection = myProject.getMessageBus().connect(myProject);
       myConnection.subscribe(ProjectLevelVcsManager.VCS_CONFIGURATION_CHANGED,
                              (VcsMappingListener)this::requestScan);
@@ -113,6 +127,11 @@ public final class CvsRootDiscovery {
   public void deactivate() {
     ApplicationManager.getApplication().invokeLater(() -> {
       myActive = false;
+      myWaitingForIdle = false;
+      if (myActivation != null) {
+        Disposer.dispose(myActivation);
+        myActivation = null;
+      }
       myInitialized = false;
       ++myGeneration;
       if (myConnection != null) {
@@ -138,6 +157,10 @@ public final class CvsRootDiscovery {
     }
     if (input.equals(mySuppressed)) return;
     if (input.containers().isEmpty()) return;
+    if (CvsOperationActivity.getInstance(myProject).isBusy()) {
+      myWaitingForIdle = true;
+      return;
+    }
     CvsRootScanPlanner.Plan plan = CvsRootScanPlanner.plan(state().getResult(), mappings, this::mappingPaths);
     CvsRootDiscoveryState.Result stored = state().getResult();
     List<Path> storedWalked = stored == null || !plan.incremental
@@ -146,6 +169,7 @@ public final class CvsRootDiscovery {
                                      ? Set.of() : CvsRootScanPlanner.cvsDirectories(stored.resultMappings());
     List<Path> previouslyPublished = myPublishedRoots;
     myScanScheduled = true;
+    myTestListener.started();
     final long generation = myGeneration;
     ProgressManager.getInstance().run(new Task.Backgroundable(
       myProject, CvsBundle.message("progress.title.discovering.cvs.roots"), true) {

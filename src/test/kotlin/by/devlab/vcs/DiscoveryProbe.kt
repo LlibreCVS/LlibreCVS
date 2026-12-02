@@ -68,13 +68,15 @@ class DiscoveryProbe(private val project: () -> Project, private val parent: Dis
      */
     fun startWith(mappings: List<VcsDirectoryMapping>, keepEvents: Boolean = false) {
         discovery().setTestListenerForTests(this, parent)
+        clear()
         setMappings(mappings)
         awaitCompletion()
         if (!keepEvents) clear()
     }
 
-    /** Replaces the mappings with [mappings] and waits for the discovery they start to complete. */
+    /** Replaces the mappings with [mappings] and waits for the discovery they start to complete; [completions] then holds only its own. */
     fun change(mappings: List<VcsDirectoryMapping>) {
+        completions.clear()
         setMappings(mappings)
         awaitCompletion()
     }

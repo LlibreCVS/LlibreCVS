@@ -2,6 +2,8 @@ package by.devlab.vcs
 
 import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.TestData
+import by.devlab.cvs.branches.BranchFixtures
+import by.devlab.cvs.branches.BranchListService
 import by.devlab.cvs.branches.BranchSwitcher
 import by.devlab.cvs.branches.SwitchTarget
 import by.devlab.cvs.branches.TestPrompts
@@ -20,6 +22,7 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
+import com.intellij.openapi.vcs.VcsDirectoryMapping
 import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.moduleFixture
@@ -37,6 +40,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.createDirectories
 
 /**
@@ -113,41 +117,28 @@ class RootDiscoveryDeferralTest {
 
     @Test
     @DisplayName("A canceled command releases discovery")
-    fun aCanceledCommandReleasesDiscovery() {
-        for (path in CvsOperationExecutor.ExecutionPath.entries) {
-            val top = workingCopy("top-$path")
-            val extra = workingCopy("extra-$path")
-            probe.startWith(cvsMapping(top))
-
-            val command = Command(path, Outcome.CANCEL)
-            val running = command.start()
-            probe.setMappings(cvsMapping(top) + cvsMapping(extra))
-            repeat(5) { probe.pump() }
-            assertEquals(emptyList<Boolean>(), probe.starts, "$path")
-
-            command.release()
-            awaitEnd(running)
-            probe.awaitCompletion()
-
-            assertEquals(listOf(false), probe.starts, "$path")
-            assertEquals(setOf(top, extra), probe.publishedRoots(), "$path")
-            assertFalse(activity().isBusy, "$path")
-        }
-    }
+    fun aCanceledCommandReleasesDiscovery() = assertWaitingDiscoveryRunsAfter(Outcome.CANCEL)
 
     // Review focus: a command that throws, on each execution path, ends exactly once and releases discovery.
     @Test
     @DisplayName("A command that throws releases discovery")
-    fun aCommandThatThrowsReleasesDiscovery() {
+    fun aCommandThatThrowsReleasesDiscovery() = assertWaitingDiscoveryRunsAfter(Outcome.THROW)
+
+    /**
+     * On each execution path: a command that ends with [outcome] holds a discovery requested while it runs, and the
+     * discovery runs once it has ended. The mappings change as the command begins: the synchronous path holds the UI
+     * thread in a modal progress while the command runs, so no UI event can run then.
+     */
+    private fun assertWaitingDiscoveryRunsAfter(outcome: Outcome) {
         for (path in CvsOperationExecutor.ExecutionPath.entries) {
             val top = workingCopy("top-$path")
             val extra = workingCopy("extra-$path")
             probe.startWith(cvsMapping(top))
+            val changed = changeMappingsWhenACommandBegins(cvsMapping(top) + cvsMapping(extra))
 
-            val command = Command(path, Outcome.THROW)
+            val command = Command(path, outcome)
             val running = command.start()
-            probe.setMappings(cvsMapping(top) + cvsMapping(extra))
-            repeat(5) { probe.pump() }
+            if (path != CvsOperationExecutor.ExecutionPath.SYNCHRONOUS) repeat(5) { probe.pump() }
             assertEquals(emptyList<Boolean>(), probe.starts, "$path")
 
             LoggedErrorProcessor.executeWith<Throwable>(object : LoggedErrorProcessor() {
@@ -159,6 +150,7 @@ class RootDiscoveryDeferralTest {
                 probe.awaitCompletion()
             }
 
+            assertEquals(true, changed.get(), "$path")
             assertEquals(listOf(false), probe.starts, "$path")
             assertEquals(setOf(top, extra), probe.publishedRoots(), "$path")
             assertFalse(activity().isBusy, "$path")
@@ -201,21 +193,15 @@ class RootDiscoveryDeferralTest {
         val root = real(session.checkout("alice", "switch", parent))
         val extra = real(FakeWorkingCopy.write(projectDir().resolve("extra").createDirectories(), repository))
         probe.startWith(cvsMapping(root))
-        val latest = cvsMapping(root) + cvsMapping(extra)
-        var changed = false
-        activity().setBeginListenerForTests({
-            if (!changed) {
-                changed = true
-                ApplicationManager.getApplication().invokeAndWait(
-                    { ProjectLevelVcsManager.getInstance(project.get()).directoryMappings = latest }, ModalityState.any())
-            }
-        }, disposable)
+        BranchFixtures.refreshed(project.get())
+        BranchListService.getInstance(project.get()).set(root, listOf("BR_SWITCH"), System.currentTimeMillis())
+        val changed = changeMappingsWhenACommandBegins(cvsMapping(root) + cvsMapping(extra))
 
         val report = BranchSwitcher(project.get(), TestPrompts()).switch(SwitchTarget.Branch("BR_SWITCH"), listOf(root))
         probe.awaitCompletion()
 
         assertEquals(listOf(root.fileName.toString()), report!!.switched)
-        assertEquals(true, changed)
+        assertEquals(true, changed.get())
         assertEquals(listOf(false), probe.starts)
         assertEquals(setOf(root, extra), probe.publishedRoots())
     }
@@ -289,6 +275,21 @@ class RootDiscoveryDeferralTest {
                 }
             }
         }
+    }
+
+    /**
+     * Replaces the mappings with [mappings] on the thread of the next CVS command of the project, as it begins; the
+     * returned flag tells whether that happened.
+     */
+    private fun changeMappingsWhenACommandBegins(mappings: List<VcsDirectoryMapping>): AtomicBoolean {
+        val changed = AtomicBoolean()
+        activity().setBeginListenerForTests({
+            if (changed.compareAndSet(false, true)) {
+                ApplicationManager.getApplication().invokeAndWait(
+                    { ProjectLevelVcsManager.getInstance(project.get()).directoryMappings = mappings }, ModalityState.any())
+            }
+        }, disposable)
+        return changed
     }
 
     /** Waits for the command thread to end; a command that failed on purpose ends with its failure. */

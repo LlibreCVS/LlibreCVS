@@ -20,12 +20,14 @@ import com.intellij.cvsSupport2.CvsResultEx;
 import com.intellij.cvsSupport2.config.CvsConfiguration;
 import com.intellij.cvsSupport2.cvshandlers.CvsHandler;
 import com.intellij.cvsSupport2.ui.CvsTabbedWindow;
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.cvsIntegration.CvsResult;
 import com.intellij.openapi.progress.*;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.wm.StatusBar;
@@ -35,6 +37,7 @@ import com.intellij.util.ui.ErrorTreeView;
 import com.intellij.util.ui.MessageCategory;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -79,6 +82,10 @@ public class CvsOperationExecutor {
     final CvsTabbedWindow tabbedWindow = myIsQuietOperation ? null : openTabbedWindow(handler);
 
     final AtomicBoolean finishInvoked = new AtomicBoolean();
+    // LibreCVS upstream-patch: the command counts as running for root discovery until one of the exit paths below ends
+    // it (design decision 11): finish, the background task's throwable path, a synchronous run the user canceled, or a
+    // failure of the inline run. The handle counts only its first end.
+    final CvsOperationActivity.Handle activity = CvsOperationActivity.begin(myProject);
     final Runnable finish = () -> {
       if (!finishInvoked.compareAndSet(false, true)) return;
       try {
@@ -99,6 +106,7 @@ public class CvsOperationExecutor {
           }
         }
         finally {
+          activity.end();
           if (myProject != null && handler != CvsHandler.NULL) {
             ApplicationManager.getApplication().invokeLater(() -> StatusBar.Info.set(getStatusMessage(handler), myProject));
           }
@@ -128,43 +136,78 @@ public class CvsOperationExecutor {
       }
     };
 
-    if (doNotShowProgress()) {
-      cvsAction.run();
-      if (myIsQuietOperation) {
-        finish.run();
-      } else {
-        myExecutor.runInDispatchThread(finish, myProject);
-      }
-    }
-    else {
-      final PerformInBackgroundOption backgroundOption = handler.getBackgroundOption(myProject);
-      if (backgroundOption != null) {
-        final Task.Backgroundable task = new Task.Backgroundable(myProject, handler.getTitle(), handler.canBeCanceled(), backgroundOption) {
-          @Override
-          public void run(@NotNull final ProgressIndicator indicator) {
-            cvsAction.run();
-          }
-
-          @Override
-          public void onSuccess() {
+    final ExecutionPath forced = ourForcedPath;
+    try {
+      if (forced == null ? doNotShowProgress() : forced == ExecutionPath.INLINE) {
+        try {
+          cvsAction.run();
+          if (myIsQuietOperation) {
             finish.run();
+          } else {
+            myExecutor.runInDispatchThread(finish, myProject);
           }
-
-          @Override
-          public void onCancel() {
-            // A canceled CVS command can already have updated part of the working copy. Always run handler cleanup
-            // so Entries metadata is reconciled and completion callbacks can refresh the affected files.
-            finish.run();
-          }
-        };
-        ProgressManager.getInstance().run(task);
+        }
+        finally {
+          activity.end();
+        }
       }
       else {
-        if (ProgressManager.getInstance().runProcessWithProgressSynchronously(cvsAction, handler.getTitle(), handler.canBeCanceled(), myProject)) {
-          finish.run();
+        PerformInBackgroundOption backgroundOption = forced == ExecutionPath.SYNCHRONOUS ? null : handler.getBackgroundOption(myProject);
+        if (forced == ExecutionPath.BACKGROUND && backgroundOption == null) backgroundOption = PerformInBackgroundOption.ALWAYS_BACKGROUND;
+        if (backgroundOption != null) {
+          final Task.Backgroundable task = new Task.Backgroundable(myProject, handler.getTitle(), handler.canBeCanceled(), backgroundOption) {
+            @Override
+            public void run(@NotNull final ProgressIndicator indicator) {
+              cvsAction.run();
+            }
+
+            @Override
+            public void onSuccess() {
+              finish.run();
+            }
+
+            @Override
+            public void onCancel() {
+              // A canceled CVS command can already have updated part of the working copy. Always run handler cleanup
+              // so Entries metadata is reconciled and completion callbacks can refresh the affected files.
+              finish.run();
+            }
+
+            @Override
+            public void onThrowable(@NotNull Throwable error) {
+              activity.end();
+              super.onThrowable(error);
+            }
+          };
+          ProgressManager.getInstance().run(task);
+        }
+        else {
+          if (ProgressManager.getInstance().runProcessWithProgressSynchronously(cvsAction, handler.getTitle(), handler.canBeCanceled(), myProject)) {
+            finish.run();
+          }
+          else {
+            activity.end();
+          }
         }
       }
     }
+    catch (RuntimeException | Error e) {
+      activity.end();
+      throw e;
+    }
+  }
+
+  /** LibreCVS upstream-patch: the ways {@link #performActionSync} runs a command, for tests (design decision 20). */
+  @TestOnly
+  public enum ExecutionPath { INLINE, BACKGROUND, SYNCHRONOUS }
+
+  private static volatile ExecutionPath ourForcedPath;
+
+  /** Makes {@link #performActionSync} take `path` (in unit tests it otherwise always runs inline) until `parent` is disposed. */
+  @TestOnly
+  public static void forcePathForTests(@NotNull ExecutionPath path, @NotNull Disposable parent) {
+    ourForcedPath = path;
+    Disposer.register(parent, () -> ourForcedPath = null);
   }
 
   private static void setText(String text) {
