@@ -40,4 +40,16 @@ class CvsRootDiscoveryStateTest {
         val storage = CvsRootDiscoveryState::class.java.getAnnotation(State::class.java).storages.map { it.value }
         assertEquals(listOf(StoragePathMacros.WORKSPACE_FILE), storage)
     }
+
+    // Review finding: a stored path this file system cannot parse must not stop discovery; it counts as no result.
+    @Test
+    @DisplayName("Stored result with an unreadable path counts as no stored result")
+    fun storedResultWithAnUnreadablePathCountsAsNoStoredResult() {
+        val stored = CvsRootDiscoveryState.Result().apply { roots.add("C:/work/to\u0000p") }
+        val loaded = CvsRootDiscoveryState()
+
+        loaded.loadState(stored)
+
+        assertEquals(null, loaded.result)
+    }
 }

@@ -33,7 +33,11 @@ class DiscoveryProbe(private val project: () -> Project, private val parent: Dis
 
     override fun visiting(directory: Path) = onVisit(directory)
 
+    /** Called when a walk starts. */
+    @Volatile var onStart: () -> Unit = {}
+
     override fun started() {
+        onStart()
         starts.add(CvsOperationActivity.getInstance(project()).isBusy)
     }
 

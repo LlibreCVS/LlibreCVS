@@ -239,9 +239,15 @@ class RootDiscoveryTest {
         probe.startWith(cvsMapping(top))
 
         probe.change(cvsMapping(top) + cvsMapping(extra))
+        repeat(10) { probe.pump() }
+        val marked = probe.dirty.toList()
+        addModule(projectDir().resolve("synced").createDirectories())
+        repeat(10) { probe.pump() }
 
         assertEquals(listOf(listOf(extra)), probe.walks)
-        assertEquals(setOf(extra), probe.dirty.toSet())
+        assertEquals(setOf(extra), marked.toSet())
+        // A later content-root change (a project sync) does not mark the roots dirty again.
+        assertEquals(marked, probe.dirty.toList())
     }
 
     // Review focus: mappings that change while a walk runs drop its result; the new mappings are planned against the

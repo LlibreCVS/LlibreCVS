@@ -4,6 +4,8 @@ import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures
 import by.devlab.cvs.branches.BranchListService
+import by.devlab.cvs.branches.BranchOperations
+import by.devlab.cvs.branches.BranchReport
 import by.devlab.cvs.branches.BranchSwitcher
 import by.devlab.cvs.branches.SwitchTarget
 import by.devlab.cvs.branches.TestPrompts
@@ -36,6 +38,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 import java.nio.file.Path
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
@@ -190,20 +193,32 @@ class RootDiscoveryDeferralTest {
         TestData.write(seed.resolve("one.txt"), "one\n".toByteArray())
         session.importModule("alice", seed, "switch")
         session.branch("switch", "BR_SWITCH")
-        val root = real(session.checkout("alice", "switch", parent))
+        val first = real(session.checkout("alice", "switch", parent))
+        val second = real(session.checkout("alice", "switch", session.newDirectory("switch-wc2")))
         val extra = real(FakeWorkingCopy.write(projectDir().resolve("extra").createDirectories(), repository))
-        probe.startWith(cvsMapping(root))
+        probe.startWith(cvsMapping(first) + cvsMapping(second))
         BranchFixtures.refreshed(project.get())
-        BranchListService.getInstance(project.get()).set(root, listOf("BR_SWITCH"), System.currentTimeMillis())
-        val changed = changeMappingsWhenACommandBegins(cvsMapping(root) + cvsMapping(extra))
+        for (root in listOf(first, second)) {
+            BranchListService.getInstance(project.get()).set(root, listOf("BR_SWITCH"), System.currentTimeMillis())
+        }
+        val changed = changeMappingsWhenACommandBegins(cvsMapping(first) + cvsMapping(second) + cvsMapping(extra))
+        val switched = AtomicBoolean()
+        val startedAfterTheSwitch = Collections.synchronizedList(ArrayList<Boolean>())
+        probe.onStart = { startedAfterTheSwitch.add(switched.get()) }
 
-        val report = BranchSwitcher(project.get(), TestPrompts()).switch(SwitchTarget.Branch("BR_SWITCH"), listOf(root))
+        var report: BranchReport? = null
+        val queued = BranchOperations.getInstance(project.get()).queueIfIdle("Switching to BR_SWITCH") {
+            report = BranchSwitcher(project.get(), TestPrompts()).switch(SwitchTarget.Branch("BR_SWITCH"), listOf(first, second))
+            switched.set(true)
+        }
         probe.awaitCompletion()
 
-        assertEquals(listOf(root.fileName.toString()), report!!.switched)
+        assertEquals(true, queued)
+        assertEquals(2, report!!.switched.size)
         assertEquals(true, changed.get())
+        assertEquals(listOf(true), startedAfterTheSwitch)
         assertEquals(listOf(false), probe.starts)
-        assertEquals(setOf(root, extra), probe.publishedRoots())
+        assertEquals(setOf(first, second, extra), probe.publishedRoots())
     }
 
     // ---------------------------------------------------------------------------------------------------------------
