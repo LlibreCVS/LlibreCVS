@@ -1,7 +1,9 @@
 package by.devlab.vcs
 
-import com.intellij.cvsSupport2.CvsVcs2
-import com.intellij.cvsSupport2.cvsoperations.common.CvsRootDiscovery
+import by.devlab.vcs.DiscoveryProbe.Companion.cvsMapping
+import by.devlab.vcs.DiscoveryProbe.Companion.defaultMapping
+import by.devlab.vcs.DiscoveryProbe.Companion.real
+import by.devlab.vcs.DiscoveryProbe.Companion.vfsPath
 import com.intellij.cvsSupport2.cvsoperations.common.CvsRootDiscoveryState
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
@@ -12,8 +14,6 @@ import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsDirectoryMapping
-import com.intellij.openapi.vfs.LocalFileSystem
-import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.moduleFixture
 import com.intellij.testFramework.junit5.fixture.projectFixture
@@ -25,7 +25,6 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Collections
 import kotlin.io.path.createDirectories
 
 /**
@@ -45,7 +44,7 @@ class RootDiscoveryTest {
     private val project = projectFixture(projectPath, openAfterCreation = true)
     private val module = project.moduleFixture(projectPath, addPathToSourceRoot = true)
     private val disposable = Disposer.newDisposable()
-    private val events = Events()
+    private val probe = DiscoveryProbe({ project.get() }, disposable)
 
     private val repository = ":pserver:anonymous@cvs.example.invalid:/cvsroot"
     private val otherRepository = ":ext:dev@cvs.other.invalid:/var/cvs"
@@ -61,10 +60,10 @@ class RootDiscoveryTest {
         val first = workingCopy(projectDir().resolve("first"))
         val second = workingCopy(projectDir().resolve("second"))
 
-        startWith(defaultMapping(), keepEvents = true)
+        probe.startWith(defaultMapping(), keepEvents = true)
 
-        assertEquals(listOf(listOf(projectDir())), events.walks)
-        assertEquals(setOf(first, second), publishedRoots())
+        assertEquals(listOf(listOf(projectDir())), probe.walks)
+        assertEquals(setOf(first, second), probe.publishedRoots())
         val stored = checkNotNull(storedResult())
         assertEquals(setOf(first, second), stored.roots.map(::real).toSet())
         assertEquals(setOf("", first.toString(), second.toString()), mappingDirectories(stored.resultMappings()))
@@ -75,14 +74,14 @@ class RootDiscoveryTest {
     fun unchangedProjectStartsWithoutAWalk() {
         val first = workingCopy(projectDir().resolve("first"))
         val second = workingCopy(projectDir().resolve("second"))
-        startWith(defaultMapping())
-        val mappings = currentMappings()
+        probe.startWith(defaultMapping())
+        val mappings = probe.currentMappings()
 
-        restart()
+        probe.restart()
 
-        assertEquals(emptyList<List<Path>>(), events.walks)
-        assertEquals(mappings, currentMappings())
-        assertEquals(setOf(first, second), publishedRoots())
+        assertEquals(emptyList<List<Path>>(), probe.walks)
+        assertEquals(mappings, probe.currentMappings())
+        assertEquals(setOf(first, second), probe.publishedRoots())
     }
 
     // Review focus: stored paths written with backslashes or another drive-letter case still match.
@@ -90,19 +89,19 @@ class RootDiscoveryTest {
     @DisplayName("Stored paths with backslashes and another drive-letter case still match")
     fun storedPathsWithBackslashesAndAnotherDriveLetterCaseStillMatch() {
         val first = workingCopy(projectDir().resolve("first"))
-        startWith(defaultMapping())
-        val mappings = currentMappings()
+        probe.startWith(defaultMapping())
+        val mappings = probe.currentMappings()
         val stored = checkNotNull(storedResult())
         val respelled = { path: String -> if (path.isEmpty()) path else otherSpelling(path) }
         state().store(stored.inputMappings(),
                       stored.resultMappings().map { VcsDirectoryMapping(respelled(it.directory), it.vcs) },
                       stored.walked.map(respelled), stored.roots.map(respelled))
 
-        restart()
+        probe.restart()
 
-        assertEquals(emptyList<List<Path>>(), events.walks)
-        assertEquals(mappings, currentMappings())
-        assertEquals(setOf(first), publishedRoots())
+        assertEquals(emptyList<List<Path>>(), probe.walks)
+        assertEquals(mappings, probe.currentMappings())
+        assertEquals(setOf(first), probe.publishedRoots())
     }
 
     @Test
@@ -110,15 +109,15 @@ class RootDiscoveryTest {
     fun aStoredRootThatLostItsAdminFilesIsWalkedAlone() {
         val old = workingCopy(projectDir().resolve("old"))
         val kept = workingCopy(projectDir().resolve("kept"))
-        startWith(defaultMapping())
+        probe.startWith(defaultMapping())
         deleteAdminFiles(old)
         val x = workingCopy(old.resolve("x"))
         val y = workingCopy(old.resolve("y"), otherRepository)
 
-        restart()
+        probe.restart()
 
-        assertEquals(listOf(listOf(old)), events.walks)
-        assertEquals(setOf(kept, x, y), publishedRoots())
+        assertEquals(listOf(listOf(old)), probe.walks)
+        assertEquals(setOf(kept, x, y), probe.publishedRoots())
         assertEquals(setOf(kept, x, y), checkNotNull(storedResult()).roots.map(::real).toSet())
     }
 
@@ -127,27 +126,27 @@ class RootDiscoveryTest {
     fun aStoredRootThatBecameATrackedSubdirectoryIsCollapsed() {
         val top = workingCopy(projectDir().resolve("top"))
         val child = FakeWorkingCopy.write(top.resolve("child").createDirectories(), repository, "module/top/child")
-        startWith(cvsMapping(top))
-        assertEquals(setOf(top.toString(), child.toString()), mappingDirectories(currentMappings()))
+        probe.startWith(cvsMapping(top))
+        assertEquals(setOf(top.toString(), child.toString()), mappingDirectories(probe.currentMappings()))
         FakeWorkingCopy.track(top, child)
 
-        restart()
+        probe.restart()
 
-        assertEquals(emptyList<List<Path>>(), events.walks)
-        assertEquals(setOf(top.toString()), mappingDirectories(currentMappings()))
-        assertEquals(setOf(top), publishedRoots())
+        assertEquals(emptyList<List<Path>>(), probe.walks)
+        assertEquals(setOf(top.toString()), mappingDirectories(probe.currentMappings()))
+        assertEquals(setOf(top), probe.publishedRoots())
     }
 
     @Test
     @DisplayName("Start-up without a walk marks nothing dirty")
     fun startUpWithoutAWalkMarksNothingDirty() {
         workingCopy(projectDir().resolve("first"))
-        startWith(defaultMapping())
+        probe.startWith(defaultMapping())
 
-        restart()
+        probe.restart()
 
-        assertEquals(emptyList<List<Path>>(), events.walks)
-        assertEquals(emptyList<Path>(), events.dirty)
+        assertEquals(emptyList<List<Path>>(), probe.walks)
+        assertEquals(emptyList<Path>(), probe.dirty)
     }
 
     @Test
@@ -155,14 +154,14 @@ class RootDiscoveryTest {
     fun mappingsRevertedToTheStoredInputAreExpandedWithoutAWalk() {
         val first = workingCopy(projectDir().resolve("first"))
         val second = workingCopy(projectDir().resolve("second"))
-        startWith(defaultMapping())
-        val expanded = currentMappings()
+        probe.startWith(defaultMapping())
+        val expanded = probe.currentMappings()
 
-        restart { setMappings(defaultMapping()) }
+        probe.restart { probe.setMappings(defaultMapping()) }
 
-        assertEquals(emptyList<List<Path>>(), events.walks)
-        assertEquals(expanded, currentMappings())
-        assertEquals(setOf(first, second), publishedRoots())
+        assertEquals(emptyList<List<Path>>(), probe.walks)
+        assertEquals(expanded, probe.currentMappings())
+        assertEquals(setOf(first, second), probe.publishedRoots())
     }
 
     @Test
@@ -170,13 +169,13 @@ class RootDiscoveryTest {
     fun addedTrackedSubdirectoryMappingIsCollapsedWithoutAWalk() {
         val top = workingCopy(projectDir().resolve("top"))
         val agreement = trackedSubdirectory(top, "agreement")
-        startWith(cvsMapping(top))
+        probe.startWith(cvsMapping(top))
 
-        change(cvsMapping(top) + cvsMapping(agreement))
+        probe.change(cvsMapping(top) + cvsMapping(agreement))
 
-        assertEquals(emptyList<List<Path>>(), events.walks)
-        assertEquals(setOf(top.toString()), mappingDirectories(currentMappings()))
-        assertEquals(setOf(top), publishedRoots())
+        assertEquals(emptyList<List<Path>>(), probe.walks)
+        assertEquals(setOf(top.toString()), mappingDirectories(probe.currentMappings()))
+        assertEquals(setOf(top), probe.publishedRoots())
     }
 
     @Test
@@ -185,12 +184,12 @@ class RootDiscoveryTest {
         val top = workingCopy(projectDir().resolve("top"))
         val extra = workingCopy(projectDir().resolve("extra"))
         val nested = FakeWorkingCopy.track(extra, workingCopy(extra.resolve("lib"), otherRepository))
-        startWith(cvsMapping(top))
+        probe.startWith(cvsMapping(top))
 
-        change(cvsMapping(top) + cvsMapping(extra))
+        probe.change(cvsMapping(top) + cvsMapping(extra))
 
-        assertEquals(listOf(listOf(extra)), events.walks)
-        assertEquals(setOf(top, extra, nested), publishedRoots())
+        assertEquals(listOf(listOf(extra)), probe.walks)
+        assertEquals(setOf(top, extra, nested), probe.publishedRoots())
     }
 
     @Test
@@ -198,12 +197,12 @@ class RootDiscoveryTest {
     fun removedMappingNeedsNoWalk() {
         val first = workingCopy(projectDir().resolve("first"))
         val second = workingCopy(projectDir().resolve("second"))
-        startWith(cvsMapping(first) + cvsMapping(second))
+        probe.startWith(cvsMapping(first) + cvsMapping(second))
 
-        change(cvsMapping(first))
+        probe.change(cvsMapping(first))
 
-        assertEquals(emptyList<List<Path>>(), events.walks)
-        assertEquals(setOf(first), publishedRoots())
+        assertEquals(emptyList<List<Path>>(), probe.walks)
+        assertEquals(setOf(first), probe.publishedRoots())
     }
 
     @Test
@@ -212,13 +211,13 @@ class RootDiscoveryTest {
         workingCopy(projectDir().resolve("first"))
         val otherRoot = real(otherPath.get())
         val other = workingCopy(otherRoot.resolve("wc"))
-        startWith(defaultMapping())
+        probe.startWith(defaultMapping())
 
         addModule(otherRoot)
-        awaitCompletion()
+        probe.awaitCompletion()
 
-        assertEquals(listOf(listOf(otherRoot)), events.walks)
-        assertEquals(true, other in publishedRoots(), "${publishedRoots()}")
+        assertEquals(listOf(listOf(otherRoot)), probe.walks)
+        assertEquals(true, other in probe.publishedRoots(), "${probe.publishedRoots()}")
     }
 
     @Test
@@ -226,12 +225,12 @@ class RootDiscoveryTest {
     fun walkMarksOnlyNewlyPublishedRootsDirty() {
         val top = workingCopy(projectDir().resolve("top"))
         val extra = workingCopy(projectDir().resolve("extra"))
-        startWith(cvsMapping(top))
+        probe.startWith(cvsMapping(top))
 
-        change(cvsMapping(top) + cvsMapping(extra))
+        probe.change(cvsMapping(top) + cvsMapping(extra))
 
-        assertEquals(listOf(listOf(extra)), events.walks)
-        assertEquals(setOf(extra), events.dirty.toSet())
+        assertEquals(listOf(listOf(extra)), probe.walks)
+        assertEquals(setOf(extra), probe.dirty.toSet())
     }
 
     // Review focus: mappings that change while a walk runs drop its result; the new mappings are planned against the
@@ -242,9 +241,9 @@ class RootDiscoveryTest {
         val top = workingCopy(projectDir().resolve("top"))
         val extra = workingCopy(projectDir().resolve("extra"))
         val more = workingCopy(projectDir().resolve("more"))
-        startWith(cvsMapping(top))
+        probe.startWith(cvsMapping(top))
         var changed = false
-        events.onVisit = { _ ->
+        probe.onVisit = { _ ->
             if (!changed) {
                 changed = true
                 val latest = cvsMapping(top) + cvsMapping(extra) + cvsMapping(more)
@@ -255,44 +254,14 @@ class RootDiscoveryTest {
             }
         }
 
-        change(cvsMapping(top) + cvsMapping(extra))
+        probe.change(cvsMapping(top) + cvsMapping(extra))
 
-        assertEquals(listOf(listOf(extra), listOf(extra, more)), events.walks)
-        assertEquals(setOf(top, extra, more), publishedRoots())
+        assertEquals(listOf(listOf(extra), listOf(extra, more)), probe.walks)
+        assertEquals(setOf(top, extra, more), probe.publishedRoots())
         assertEquals(setOf(top, extra, more), checkNotNull(storedResult()).roots.map(::real).toSet())
     }
 
     // ---------------------------------------------------------------------------------------------------------------
-
-    /** Collects what the discovery reports through its test listener. */
-    private class Events : CvsRootDiscovery.TestListener {
-        val walks: MutableList<List<Path>> = Collections.synchronizedList(ArrayList())
-        val dirty: MutableList<Path> = Collections.synchronizedList(ArrayList())
-        val completions: MutableList<List<Path>> = Collections.synchronizedList(ArrayList())
-        @Volatile var onVisit: (Path) -> Unit = {}
-
-        override fun visiting(directory: Path) {
-            onVisit(directory)
-        }
-
-        override fun walked(containers: List<Path>, directories: Int) {
-            walks.add(containers.map(::real))
-        }
-
-        override fun markedDirty(roots: List<Path>) {
-            dirty.addAll(roots.map(::real))
-        }
-
-        override fun completed(roots: List<Path>) {
-            completions.add(roots.map(::real))
-        }
-
-        fun clear() {
-            walks.clear()
-            dirty.clear()
-            completions.clear()
-        }
-    }
 
     private fun projectDir(): Path {
         module.get()
@@ -306,29 +275,11 @@ class RootDiscoveryTest {
         Files.walk(dir.resolve("CVS")).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
     }
 
-    private fun defaultMapping() = listOf(VcsDirectoryMapping("", "CVS"))
-
-    private fun cvsMapping(dir: Path) = listOf(VcsDirectoryMapping(vfsPath(dir), "CVS"))
-
-    private fun vfsPath(dir: Path): String =
-        checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(dir)) { "no VFS file for $dir" }.path
-
-    private fun discovery(): CvsRootDiscovery = CvsVcs2.getInstance(project()).rootDiscoveryForTests
-
     private fun project(): Project = project.get()
 
     private fun state(): CvsRootDiscoveryState = project().getService(CvsRootDiscoveryState::class.java)
 
     private fun storedResult(): CvsRootDiscoveryState.Result? = state().result
-
-    private fun currentMappings(): List<VcsDirectoryMapping> =
-        ProjectLevelVcsManager.getInstance(project()).directoryMappings.toList()
-
-    /** Replaces the mappings with [mappings] and waits for the discovery they start to complete. */
-    private fun change(mappings: List<VcsDirectoryMapping>) {
-        setMappings(mappings)
-        awaitCompletion()
-    }
 
     /** Adds a module whose only content root is [contentRoot]. */
     private fun addModule(contentRoot: Path) {
@@ -347,61 +298,10 @@ class RootDiscoveryTest {
         return real(FakeWorkingCopy.track(parent, child))
     }
 
-    private fun setMappings(mappings: List<VcsDirectoryMapping>) {
-        runInEdtAndWait { ProjectLevelVcsManager.getInstance(project()).directoryMappings = mappings }
-    }
-
-    /**
-     * Maps the project with [mappings], which activates CVS, and waits for the first discovery to complete; then
-     * forgets what it reported unless [keepEvents].
-     */
-    private fun startWith(mappings: List<VcsDirectoryMapping>, keepEvents: Boolean = false) {
-        projectDir()
-        discovery().setTestListenerForTests(events, disposable)
-        setMappings(mappings)
-        awaitCompletion()
-        if (!keepEvents) events.clear()
-    }
-
-    /**
-     * Deactivates and activates the root discovery as `CvsVcs2.deactivate` and `CvsVcs2.activate` do when the project
-     * is closed and opened, running [whileClosed] in between. (The discovery is driven directly: the CVS deletion
-     * listener that `CvsVcs2.activate` also starts cannot be started a second time in one session.)
-     */
-    private fun restart(whileClosed: () -> Unit = {}) {
-        runInEdtAndWait {
-            discovery().deactivate()
-            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
-        }
-        whileClosed()
-        runInEdtAndWait { discovery().activate() }
-        awaitCompletion()
-    }
-
-    private fun awaitCompletion() {
-        val deadline = System.currentTimeMillis() + 30_000
-        while (events.completions.isEmpty()) {
-            check(System.currentTimeMillis() < deadline) { "no CVS root discovery completed within 30 s" }
-            runInEdtAndWait { PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue() }
-            Thread.sleep(20)
-        }
-        // Lets the mapping events of the publication arrive.
-        repeat(5) {
-            runInEdtAndWait { PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue() }
-            Thread.sleep(20)
-        }
-    }
-
-    private fun publishedRoots(): Set<Path> = events.completions.last().toSet()
-
     private fun mappingDirectories(mappings: List<VcsDirectoryMapping>): Set<String> =
         mappings.map { if (it.isDefaultMapping) "" else real(Path.of(it.directory)).toString() }.toSet()
 
-    companion object {
-        fun real(path: Path): Path = path.toRealPath()
-
-        fun real(path: String): Path = Path.of(path).toRealPath()
-
+    private companion object {
         /** [path] with backslashes and the drive letter in the other case (Windows), or unchanged elsewhere. */
         fun otherSpelling(path: String): String {
             val back = path.replace('/', '\\')
