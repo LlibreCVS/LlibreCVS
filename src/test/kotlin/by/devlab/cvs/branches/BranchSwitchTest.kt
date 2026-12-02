@@ -6,6 +6,7 @@ import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures.refreshed
 import com.intellij.notification.Notification
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.changes.shelf.ShelveChangesManager
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
@@ -212,18 +213,21 @@ class BranchSwitchTest {
     fun editsComeBackAfterASwitch() {
         val (a, b) = roots("shelve", branches = listOf("BR_RELEASE"), header = true)
         commitAsBob(a, "BR_RELEASE", HEADER, header("line 2 on the branch"))
-        TestData.edit(a.resolve(HEADER), header(last = "line 8, alice's edit").toByteArray())
+        editLine(a.resolve(HEADER), 8, "line 8, alice's edit")
         TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        val trunkRevision = session.revision(a.resolve(HEADER))
         prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
 
         val (report, notification) = notified { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
 
-        val text = "${notification.title}\n${notification.content}"
+        val text = shown(notification)
         println(text)
         assertSticky(a, "BR_RELEASE")
         assertSticky(b, "BR_RELEASE")
+        val branchRevision = session.revision(a.resolve(HEADER))
+        assertTrue(branchRevision != trunkRevision, "bob's branch revision $branchRevision")
         val lines = TestData.text(a.resolve(HEADER), Charsets.UTF_8).lines()
-        assertTrue(lines[0].startsWith("\$Header: ") && lines[0].contains(" 1.1.2.1 "), "the header names the branch revision: ${lines[0]}")
+        assertTrue(lines[0].startsWith("\$Header: ") && lines[0].contains(" $branchRevision "), "the header names the branch revision: ${lines[0]}")
         assertEquals(header("line 2 on the branch", "line 8, alice's edit").lines().drop(1), lines.drop(1))
         assertEquals("two, alice's edit\n", TestData.text(a.resolve(TWO), Charsets.UTF_8))
         assertTrue(text.contains("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), text)
@@ -237,17 +241,17 @@ class BranchSwitchTest {
         val (a, _) = roots("shelve-trunk", branches = listOf("BR_RELEASE"), header = true)
         session.updateWith(project.get(), a, UpdateOptions(branch = "BR_RELEASE"))
         commitAsBob(a, null, HEADER, header("line 2 on the trunk"))
-        TestData.edit(a.resolve(HEADER), header(last = "line 8, alice's edit").toByteArray())
+        editLine(a.resolve(HEADER), 8, "line 8, alice's edit")
         refreshed(project.get())
         prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
 
         val (report, notification) = notified { switcher().switch(SwitchTarget.Trunk, listOf(a)) }
 
-        val text = "${notification.title}\n${notification.content}"
+        val text = shown(notification)
         println(text)
         assertSticky(a, "")
         val lines = TestData.text(a.resolve(HEADER), Charsets.UTF_8).lines()
-        assertTrue(lines[0].contains(" 1.2 "), "the header names the trunk revision: ${lines[0]}")
+        assertTrue(lines[0].contains(" 1.2 ") && session.revision(a.resolve(HEADER)) == "1.2", "the header names the trunk revision: ${lines[0]}")
         assertEquals(header("line 2 on the trunk", "line 8, alice's edit").lines().drop(1), lines.drop(1))
         assertTrue(text.contains("Shelved as 'LibreCVS: before switch to the trunk': restored"), text)
         assertEquals(emptyList<String>(), report!!.conflicts)
@@ -486,6 +490,15 @@ class BranchSwitchTest {
     private fun header(second: String = "line 2", last: String = "line 8"): String =
         (listOf("\$Header\$", second) + (3..7).map { "line $it" } + last).joinToString("\n", postfix = "\n")
 
+    /** Replaces line [number] (from 1) of [file] with [text] as alice's edit, keeping the other lines as they are. */
+    private fun editLine(file: Path, number: Int, text: String) {
+        val raw = Files.readString(file)
+        val separator = if (raw.contains("\r\n")) "\r\n" else "\n"
+        val lines = raw.split(separator).toMutableList()
+        lines[number - 1] = text
+        TestData.edit(file, lines.joinToString(separator).toByteArray())
+    }
+
     /** bob commits [content] as [file] of [root]'s module on [branch] (the trunk when null), from his own checkout. */
     private fun commitAsBob(root: Path, branch: String?, file: String, content: String) {
         val module = root.fileName.toString()
@@ -494,6 +507,10 @@ class BranchSwitchTest {
         TestData.edit(bob.resolve(file), content.toByteArray())
         session.commit(project.get(), listOf(bob.resolve(file)), "bob changes $file")
     }
+
+    /** The notification's title and text as the user reads them (the content is escaped HTML). */
+    private fun shown(notification: Notification): String =
+        "${notification.title}\n${StringUtil.unescapeXmlEntities(notification.content)}"
 
     private fun unreachable(root: Path) = BranchFixtures.unreachable(root)
 

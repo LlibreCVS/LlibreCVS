@@ -72,7 +72,13 @@ data class BranchReport(
  * skipped with the reason), then updates the switched roots one after another; a failure in one root does not stop
  * the others and nothing is rolled back. One notification reports the result.
  */
-class BranchSwitcher(private val project: Project, private val prompts: BranchPrompts = BranchPrompts.UI) {
+class BranchSwitcher internal constructor(
+    private val project: Project,
+    private val prompts: BranchPrompts,
+    internal val shelf: ShelvedSwitch,
+) {
+
+    constructor(project: Project, prompts: BranchPrompts = BranchPrompts.UI) : this(project, prompts, ShelvedSwitch(project))
 
     /** One root of a switch: switched, or skipped for [skip]. */
     data class Step(val root: Path, val name: String, val skip: String?)
@@ -126,14 +132,26 @@ class BranchSwitcher(private val project: Project, private val prompts: BranchPr
         val switched = ArrayList<String>()
         val conflicts = ArrayList<String>()
         val failed = ArrayList<Pair<String, String>>()
-        for (step in steps.filter { it.skip == null }) {
-            val result = update(step.root, target, step.name)
-            if (result.error != null) {
-                failed += step.name to result.error
-                continue
+        val active = steps.filter { it.skip == null }
+        val updates = {
+            for (step in active) {
+                val result = update(step.root, target, step.name)
+                if (result.error != null) {
+                    failed += step.name to result.error
+                    continue
+                }
+                switched += step.name
+                conflicts += result.conflicts
             }
-            switched += step.name
-            conflicts += result.conflicts
+        }
+        // Shelve and Switch: the edits are set aside around the updates and brought back (shelve-and-switch decision 13).
+        val notes = if (choice == SwitchChoice.SHELVE_AND_SWITCH) {
+            val outcome = shelf.around(target, active, updates)
+            failed += outcome.failed
+            outcome.notes
+        } else {
+            updates()
+            emptyList()
         }
         val title = when (target) {
             is SwitchTarget.Branch -> "Switch to ${target.name}"
@@ -142,7 +160,7 @@ class BranchSwitcher(private val project: Project, private val prompts: BranchPr
         }
         val label = if (target is SwitchTarget.Date) "Updated" else "Switched"
         val skipped = steps.mapNotNull { step -> step.skip?.let { step.name to it } }
-        val report = BranchReport(title, switched, skipped, conflicts, failed, switchedLabel = label)
+        val report = BranchReport(title, switched, skipped, conflicts, failed, switchedLabel = label, notes = notes)
         CvsRunner.notify(project, report)
         return report
     }
