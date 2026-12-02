@@ -60,8 +60,8 @@ dependencies {
         bundledLibrary("lib/intellij.libraries.microba.jar")
     }
 
-    // JUnit 6: the 2026.3 test framework calls ExtensionContext.Store.computeIfAbsent, which JUnit 5 lacks.
-    testImplementation(platform("org.junit:junit-bom:6.0.0"))
+    // The JUnit version the IDE's test framework is built against (tests-bootstrap of 2026.3.0.1 declares 6.1.3).
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     // Gradle 9 no longer provides the launcher.
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
