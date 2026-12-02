@@ -35,6 +35,7 @@ class BranchSwitchTest {
         const val ONE = "one.txt"
         const val TWO = "dir/two.txt"
         const val GONE = "gone.txt"
+        const val HEADER = "header.txt"
     }
 
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
@@ -204,6 +205,52 @@ class BranchSwitchTest {
         assertEquals(emptyList<String>(), prompts.asked)
         assertSticky(a, "BR_RELEASE")
         assertSticky(b, "BR_RELEASE")
+    }
+
+    @Test
+    @DisplayName("Edits come back after a switch")
+    fun editsComeBackAfterASwitch() {
+        val (a, b) = roots("shelve", branches = listOf("BR_RELEASE"), header = true)
+        commitAsBob(a, "BR_RELEASE", HEADER, header("line 2 on the branch"))
+        TestData.edit(a.resolve(HEADER), header(last = "line 8, alice's edit").toByteArray())
+        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+
+        val (report, notification) = notified { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
+
+        val text = "${notification.title}\n${notification.content}"
+        println(text)
+        assertSticky(a, "BR_RELEASE")
+        assertSticky(b, "BR_RELEASE")
+        val lines = TestData.text(a.resolve(HEADER), Charsets.UTF_8).lines()
+        assertTrue(lines[0].startsWith("\$Header: ") && lines[0].contains(" 1.1.2.1 "), "the header names the branch revision: ${lines[0]}")
+        assertEquals(header("line 2 on the branch", "line 8, alice's edit").lines().drop(1), lines.drop(1))
+        assertEquals("two, alice's edit\n", TestData.text(a.resolve(TWO), Charsets.UTF_8))
+        assertTrue(text.contains("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), text)
+        assertTrue("LibreCVS: before switch to BR_RELEASE" in shelves(), "${shelves()}")
+        assertEquals(emptyList<String>(), report!!.conflicts)
+    }
+
+    @Test
+    @DisplayName("Edits come back after Back to Trunk")
+    fun editsComeBackAfterBackToTrunk() {
+        val (a, _) = roots("shelve-trunk", branches = listOf("BR_RELEASE"), header = true)
+        session.updateWith(project.get(), a, UpdateOptions(branch = "BR_RELEASE"))
+        commitAsBob(a, null, HEADER, header("line 2 on the trunk"))
+        TestData.edit(a.resolve(HEADER), header(last = "line 8, alice's edit").toByteArray())
+        refreshed(project.get())
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+
+        val (report, notification) = notified { switcher().switch(SwitchTarget.Trunk, listOf(a)) }
+
+        val text = "${notification.title}\n${notification.content}"
+        println(text)
+        assertSticky(a, "")
+        val lines = TestData.text(a.resolve(HEADER), Charsets.UTF_8).lines()
+        assertTrue(lines[0].contains(" 1.2 "), "the header names the trunk revision: ${lines[0]}")
+        assertEquals(header("line 2 on the trunk", "line 8, alice's edit").lines().drop(1), lines.drop(1))
+        assertTrue(text.contains("Shelved as 'LibreCVS: before switch to the trunk': restored"), text)
+        assertEquals(emptyList<String>(), report!!.conflicts)
     }
 
     @Test
@@ -417,12 +464,14 @@ class BranchSwitchTest {
      * Two modules `<prefix>-a` and `<prefix>-b` with [ONE] and [TWO], [branches] made on both, checked out side by side
      * as alice, mapped to CVS, with both lists remembered as [branches].
      */
-    private fun roots(prefix: String, branches: List<String>): Pair<Path, Path> {
+    private fun roots(prefix: String, branches: List<String>, header: Boolean = false): Pair<Path, Path> {
         val parent = session.newDirectory("$prefix-wc")
         val roots = listOf("$prefix-a", "$prefix-b").map { module ->
             val seed = session.newDirectory("$module-seed")
             TestData.write(seed.resolve(ONE), "one\n".toByteArray())
             TestData.write(seed.resolve(TWO), "two\n".toByteArray())
+            // With [header], also [HEADER]: a file whose first line the server expands (`$Header$`).
+            if (header) TestData.write(seed.resolve(HEADER), header().toByteArray())
             session.importModule("alice", seed, module)
             branches.forEach { session.branch(module, it) }
             session.checkout("alice", module, parent)
@@ -431,6 +480,19 @@ class BranchSwitchTest {
         refreshed(project.get())
         roots.forEach { BranchListService.getInstance(project.get()).set(it, branches, System.currentTimeMillis()) }
         return roots[0] to roots[1]
+    }
+
+    /** [HEADER]'s content: `$Header$`, then lines 2 to 8, with [second] and [last] in place of lines 2 and 8. */
+    private fun header(second: String = "line 2", last: String = "line 8"): String =
+        (listOf("\$Header\$", second) + (3..7).map { "line $it" } + last).joinToString("\n", postfix = "\n")
+
+    /** bob commits [content] as [file] of [root]'s module on [branch] (the trunk when null), from his own checkout. */
+    private fun commitAsBob(root: Path, branch: String?, file: String, content: String) {
+        val module = root.fileName.toString()
+        val bob = session.checkout("bob", module, session.newDirectory("$module-bob"), tag = branch)
+        session.mapToCvs(project.get(), bob)
+        TestData.edit(bob.resolve(file), content.toByteArray())
+        session.commit(project.get(), listOf(bob.resolve(file)), "bob changes $file")
     }
 
     private fun unreachable(root: Path) = BranchFixtures.unreachable(root)
