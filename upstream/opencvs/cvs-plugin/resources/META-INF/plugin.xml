@@ -59,6 +59,7 @@
     <projectService serviceImplementation="com.intellij.cvsSupport2.cvsstatuses.CvsLocalContentBaseline"/>
 
     <projectService serviceImplementation="com.intellij.cvsSupport2.cvsoperations.common.CvsRootMappingHistory"/>
+    <projectService serviceImplementation="com.intellij.cvsSupport2.cvsoperations.common.CvsRootDiscoveryState"/>
     <vcsRootChecker implementation="com.intellij.cvsSupport2.cvsoperations.common.CvsRootChecker"/>
 
     <vcsCheckinHandlerFactory implementation="com.intellij.cvsSupport2.CvsCheckinHandlerFactory"/>
