@@ -1,6 +1,8 @@
 package by.devlab.vcs
 
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration
+import com.intellij.cvsSupport2.cvsoperations.common.FindAllRootsHelper
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.VcsRootChecker
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.junit5.TestApplication
@@ -22,7 +24,8 @@ import kotlin.io.path.createDirectories
  * Requirements "Working-copy roots follow the CVS entries", "Tracked subdirectories belong to the parent's
  * root", "Non-ASCII directory names match in the usual CVS encodings" and "Directory names match regardless of case
  * where the file system ignores case" of capability working-copy-detection,
- * through the CVS root checker that the plugin registers with the platform.
+ * through the CVS root checker that the plugin registers with the platform; requirement "A walk reads each
+ * directory's admin files once" through the walk of the plugin's root discovery.
  */
 @TestApplication
 class WorkingCopyRootTest {
@@ -231,6 +234,66 @@ class WorkingCopyRootTest {
 
         assertTrue(isRoot(tin))
         assertEquals(emptyList<Path>(), TrackedDirectories.of(top))
+    }
+
+    @Test
+    @DisplayName("Parent admin files are read once for all children")
+    fun parentAdminFilesAreReadOnceForAllChildren() {
+        val top = topWorkingCopy()
+        for (i in 0 until 50) trackedSubdirectory(top, "dir$i")
+
+        val (roots, reads) = walkCountingReads(listOf(top))
+
+        assertEquals(listOf(normalized(top)), roots)
+        for (file in listOf("Entries", "Entries.Log", "Repository", "Root")) {
+            val count = reads[normalized(top.resolve("CVS/$file"))] ?: 0
+            assertTrue(count <= 1, "CVS/$file of the top directory read $count times")
+        }
+    }
+
+    // Review focus: a child that is also a walk container does not make the walk drop its parent's admin data early,
+    // and the parent's other tracked children are still recognized.
+    @Test
+    @DisplayName("Tracked children are recognized when one sibling is a walk container")
+    fun trackedChildrenAreRecognizedWhenOneSiblingIsAWalkContainer() {
+        val top = topWorkingCopy()
+        val first = trackedSubdirectory(top, "a")
+        val second = trackedSubdirectory(top, "b")
+        trackedSubdirectory(second, "inner")
+        trackedSubdirectory(top, "c")
+
+        val (roots, reads) = walkCountingReads(listOf(first, top))
+
+        assertEquals(listOf(normalized(top), normalized(first)), roots)
+        for (file in listOf("Entries", "Entries.Log", "Repository", "Root")) {
+            val count = reads[normalized(top.resolve("CVS/$file"))] ?: 0
+            assertTrue(count <= 1, "CVS/$file of the top directory read $count times")
+        }
+    }
+
+    /** `<parent>/<name>`, a working-copy directory listed in [parent]'s entries whose repository continues its own. */
+    private fun trackedSubdirectory(parent: Path, name: String): Path {
+        val parentRepository = Files.readString(parent.resolve("CVS/Repository")).trim().trimEnd('/')
+        val child = FakeWorkingCopy.write(parent.resolve(name).createDirectories(), repository, "$parentRepository/$name")
+        return FakeWorkingCopy.track(parent, child)
+    }
+
+    private fun normalized(path: Path): Path = path.toAbsolutePath().normalize()
+
+    /** Walks [containers] as the plugin's root discovery does; returns the roots and the read count of each admin file. */
+    private fun walkCountingReads(containers: List<Path>): Pair<List<Path>, Map<Path, Int>> {
+        val reads = HashMap<Path, Int>()
+        val disposable = Disposer.newDisposable()
+        try {
+            FindAllRootsHelper.setAdminReadListenerForTests({ file -> reads.merge(normalized(file), 1, Int::plus) }, disposable)
+            val result = FindAllRootsHelper.findVersionedPathsUnder(containers, object : FindAllRootsHelper.ScanProgress {
+                override fun checkCanceled() {}
+                override fun onDirectory(directory: Path, scannedDirectories: Int, rootsFound: Int) {}
+            })
+            return result.roots to reads
+        } finally {
+            Disposer.dispose(disposable)
+        }
     }
 
     /** A subdirectory `TIN` of [top] with the repository `module/tin`, its parent listing both `TIN` and `tin`. */
