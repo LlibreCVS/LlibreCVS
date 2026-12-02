@@ -4,7 +4,7 @@ import com.intellij.openapi.project.Project
 
 /** [BranchPrompts] for tests: records every question and answers it as told; [onAsk] runs when a question comes. */
 class TestPrompts(
-    var confirmSwitch: Boolean = true,
+    var confirmSwitch: SwitchChoice = SwitchChoice.SWITCH,
     var newBranch: NewBranchRequest? = null,
     var existing: ExistingBranchChoice = ExistingBranchChoice.CANCEL,
     var confirmRecreate: Boolean = false,
@@ -19,7 +19,7 @@ class TestPrompts(
 
     var onAsk: () -> Unit = {}
 
-    override fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): Boolean {
+    override fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): SwitchChoice {
         asked += "${verb.lowercase()} to $target: $changes"
         onAsk()
         return confirmSwitch

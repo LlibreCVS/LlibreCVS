@@ -6,6 +6,7 @@ import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures.refreshed
 import com.intellij.notification.Notification
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.vcs.changes.shelf.ShelveChangesManager
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.junit5.fixture.tempPathFixture
@@ -178,13 +179,15 @@ class BranchSwitchTest {
         val (a, b) = roots("cancel", branches = listOf("BR_RELEASE"))
         TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
         TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
-        prompts.confirmSwitch = false
+        prompts.confirmSwitch = SwitchChoice.CANCEL
+        val shelvesBefore = shelves()
 
         val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
 
         println(prompts.asked)
         assertEquals(1, prompts.asked.size, "${prompts.asked}")
         assertEquals(null, report)
+        assertEquals(shelvesBefore, shelves(), "no shelf is created")
         assertSticky(a, "")
         assertSticky(b, "")
         assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
@@ -377,6 +380,10 @@ class BranchSwitchTest {
     }
 
     private fun switcher() = BranchSwitcher(project.get(), prompts)
+
+    /** The names of every shelf of the project, active and recycled. */
+    private fun shelves(): List<String> =
+        ShelveChangesManager.getInstance(project.get()).allLists.map { it.description }
 
     /**
      * Two modules `<prefix>-a` and `<prefix>-b` with [ONE] and [TWO], checked out as alice and mapped to CVS;

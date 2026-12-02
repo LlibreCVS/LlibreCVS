@@ -9,6 +9,7 @@ import by.devlab.cvs.branches.BranchKind
 import by.devlab.cvs.branches.BranchState
 import by.devlab.cvs.branches.BranchSwitcher
 import by.devlab.cvs.branches.MergeService
+import by.devlab.cvs.branches.SwitchChoice
 import by.devlab.cvs.branches.SwitchTarget
 import by.devlab.cvs.branches.TestPrompts
 import com.intellij.testFramework.junit5.TestApplication
@@ -184,7 +185,7 @@ class UpdateToChangesetTest {
         Thread.sleep(PAUSE)
         edit(root, TWO, "two, later\n", "a later edit")
         TestData.edit(root.resolve(ONE), "one, alice's edit\n".toByteArray())
-        prompts.confirmSwitch = false
+        prompts.confirmSwitch = SwitchChoice.CANCEL
         val requestsBefore = session.server.requestLines().size
 
         val report = switcher().switch(SwitchTarget.Date(cutoff(root, "the changeset")), listOf(root))
