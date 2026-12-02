@@ -7,12 +7,12 @@ import com.intellij.cvsSupport2.actions.AddFileOrDirectoryAction;
 import com.intellij.cvsSupport2.actions.cvsContext.CvsContext;
 import com.intellij.cvsSupport2.actions.cvsContext.CvsContextAdapter;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.VcsShowConfirmationOption;
 import com.intellij.openapi.vcs.changes.ChangeListManager;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
-import com.intellij.util.WaitForProgressToShow;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
@@ -84,17 +84,21 @@ class AddHandler {
 
     if (!myAddedFiles.isEmpty()) {
       if (CvsVcs2.getInstance(myProject).getAddConfirmation().getValue() != VcsShowConfirmationOption.Value.DO_NOTHING_SILENTLY) {
+        // LibreCVS upstream-patch: the add (its question, the document save under a modal progress and the add itself)
+        // used to run at once when the file event came inside a write action (a file the IDE writes outside a
+        // command, such as its own .iml), which IntelliJ IDEA 2026.x reports as errors and which stalls the VFS
+        // update; it is now posted to run after the write action ends, in every mode, skipping files gone meanwhile.
         final Runnable addRunnable = () -> {
           if (!myCvsStorageComponent.getIsActive()) return;
+          final Collection<VirtualFile> validFiles = new ArrayList<>();
+          for (VirtualFile file : myAddedFiles) {
+            if (file.isValid()) validFiles.add(file);
+          }
+          if (validFiles.isEmpty()) return;
           AddFileOrDirectoryAction.createActionToAddNewFileAutomatically()
-            .actionPerformed(createDataContext(myAddedFiles));
+            .actionPerformed(createDataContext(validFiles));
         };
-        if (ApplicationManager.getApplication().isUnitTestMode()) {
-          addRunnable.run();
-        }
-        else {
-          WaitForProgressToShow.runOrInvokeLaterAboveProgress(addRunnable, null, myProject);
-        }
+        ApplicationManager.getApplication().invokeLater(addRunnable, ModalityState.nonModal(), myProject.getDisposed());
       }
     }
   }
