@@ -10,9 +10,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.TimeZone
 
 /**
  * The cut-off of a changeset (design decisions 7, 8, 11): the latest commit time among its file revisions, sent as
@@ -57,6 +59,20 @@ class ChangesetCutoffTest {
         )
         assertEquals(later.toInstant(ZoneOffset.UTC), cutoff.time)
         assertEquals(later.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) + " UTC", cutoff.utcText)
+    }
+
+    @Test
+    @DisplayName("Dialog names the cut-off in local time")
+    fun dialogNamesTheCutoffInLocalTime() {
+        val previous = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
+        val message = try {
+            UpdateToChangesetDialog.message(ChangesetCutoff(Instant.parse("2026-11-01T12:00:00Z")))
+        } finally {
+            TimeZone.setDefault(previous)
+        }
+
+        assertEquals("Update to the trunk as of 2026-11-01 21:00:00.", message)
     }
 
     /** The commit time (UTC) `rlog` records for [revision] of the repository file [path]. */

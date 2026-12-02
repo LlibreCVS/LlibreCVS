@@ -23,6 +23,9 @@ import java.nio.file.Path
 sealed interface SwitchTarget {
     val text: String
 
+    /** The verb that names going to this target in a question: `Switch`, or `Update` for a date. */
+    val verb: String get() = "Switch"
+
     data class Branch(val name: String) : SwitchTarget {
         override val text: String get() = name
     }
@@ -37,6 +40,7 @@ sealed interface SwitchTarget {
      */
     data class Date(val cutoff: ChangesetCutoff) : SwitchTarget {
         override val text: String get() = "the trunk as of ${cutoff.localText}"
+        override val verb: String get() = "Update"
     }
 }
 
@@ -117,7 +121,7 @@ class BranchSwitcher(private val project: Project, private val prompts: BranchPr
         val steps = if (target is SwitchTarget.Branch) confirmPartial(target.name, planned) ?: return null else planned
         // Uncommitted changes are confirmed before anything changes (design decision 8); without any, nothing is asked.
         val changes = uncommittedChanges(steps.filter { it.skip == null })
-        if (changes.isNotEmpty() && !prompts.confirmSwitch(project, target.text, changes)) return null
+        if (changes.isNotEmpty() && !prompts.confirmSwitch(project, target.verb, target.text, changes)) return null
         val switched = ArrayList<String>()
         val conflicts = ArrayList<String>()
         val failed = ArrayList<Pair<String, String>>()

@@ -86,7 +86,7 @@ class UpdateToChangesetDialog(project: Project, private val cutoff: ChangesetCut
     val scope: UpdateScope? get() = sync().scope()
 
     override fun createCenterPanel(): JComponent = FormBuilder.createFormBuilder()
-        .addComponent(JBLabel("Update to the trunk as of ${cutoff.localText} (${cutoff.utcText}, as the branch indicator shows it)."))
+        .addComponent(JBLabel(message(cutoff)))
         .addComponent(wholeButton)
         .addComponent(folderButton)
         .addComponent(folderField)
@@ -97,5 +97,10 @@ class UpdateToChangesetDialog(project: Project, private val cutoff: ChangesetCut
     private fun sync(): UpdateScopeModel = model.apply {
         wholeProject = wholeButton.isSelected
         folder = folderField.text
+    }
+
+    companion object {
+        /** The dialog's text for [cutoff]: in the IDE's time zone, as the branch indicator shows a date. */
+        fun message(cutoff: ChangesetCutoff): String = "Update to the trunk as of ${cutoff.localText}."
     }
 }

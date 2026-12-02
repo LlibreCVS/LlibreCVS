@@ -19,8 +19,8 @@ class TestPrompts(
 
     var onAsk: () -> Unit = {}
 
-    override fun confirmSwitch(project: Project, target: String, changes: Map<String, Int>): Boolean {
-        asked += "switch to $target: $changes"
+    override fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): Boolean {
+        asked += "${verb.lowercase()} to $target: $changes"
         onAsk()
         return confirmSwitch
     }

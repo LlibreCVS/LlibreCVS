@@ -14,6 +14,7 @@ import java.net.SocketTimeoutException
 import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.TimeZone
 import kotlin.io.path.createDirectories
 
 /**
@@ -66,13 +67,56 @@ class BranchStateTest {
     @Test
     @DisplayName("Date working copy warns")
     fun dateWorkingCopyWarns() {
-        val root = FakeWorkingCopy.tag(workingCopy(), "D2026.11.01.00.00.00")
+        val root = FakeWorkingCopy.tag(workingCopy(), "D2026.11.01.12.00.00")
+        val previous = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
+        val state = try {
+            BranchState.read(root)
+        } finally {
+            TimeZone.setDefault(previous)
+        }
+
+        assertEquals(BranchKind.DATE, state.kind)
+        assertEquals("2026-11-01 21:00:00 (date)", state.text)
+        assertEquals(
+            "On date 2026-11-01 21:00:00 (2026-11-01 12:00:00 UTC): a commit is not possible on a date", state.tooltip,
+        )
+    }
+
+    @Test
+    @DisplayName("Unreadable date shown as recorded")
+    fun unreadableDateShownAsRecorded() {
+        val root = FakeWorkingCopy.tag(workingCopy(), "Dyesterday")
 
         val state = BranchState.read(root)
 
         assertEquals(BranchKind.DATE, state.kind)
-        assertEquals("2026-11-01 00:00:00 (date)", state.text)
-        assertTrue("commit is not possible" in state.tooltip, state.tooltip)
+        assertEquals("yesterday (date)", state.text)
+        assertEquals("On date yesterday: a commit is not possible on a date", state.tooltip)
+    }
+
+    @Test
+    @DisplayName("Files on a date")
+    fun filesOnADate() {
+        val root = workingCopy()
+        FakeWorkingCopy.fileEntry(root, "branched.txt", "TBR_RELEASE")
+        val dated = FakeWorkingCopy.tag(subdirectory(root, "dated"), "D2026.11.01.12.00.00")
+        FakeWorkingCopy.fileEntry(dated, "a.txt", "D2026.11.01.12.00.00")
+        FakeWorkingCopy.fileEntry(dated, "b.txt", "D2026.11.01.12.00.00")
+
+        val status = RootStatus.of(BranchState.read(root), MixedScan.scan(root))
+
+        assertEquals("trunk *", status.text)
+        assertEquals("On the trunk; 1 file is on another branch; 2 files are on a date", status.tooltip)
+
+        // A root on a date: a file on another date is not "on a date" only.
+        val onDate = FakeWorkingCopy.tag(workingCopy("wc-date"), "D2026.11.01.12.00.00")
+        FakeWorkingCopy.fileEntry(onDate, "a.txt", "D2026.11.01.12.00.00")
+        FakeWorkingCopy.fileEntry(onDate, "b.txt", "D2026.10.01.12.00.00")
+
+        val dateStatus = RootStatus.of(BranchState.read(onDate), MixedScan.scan(onDate))
+
+        assertTrue(dateStatus.tooltip.endsWith("; 1 file is on another date"), dateStatus.tooltip)
     }
 
     // Review focus: a Cyrillic file name written in windows-1251 must not break the scan.

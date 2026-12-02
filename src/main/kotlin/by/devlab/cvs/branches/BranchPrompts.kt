@@ -21,9 +21,10 @@ interface BranchPrompts {
 
     /**
      * Whether to switch to [target] although the roots in [changes] (root name → number of changed files) have
-     * uncommitted changes, which CVS carries over and may merge with conflicts (design decision 8).
+     * uncommitted changes, which CVS carries over and may merge with conflicts (design decision 8). [verb] (`Switch`,
+     * or `Update` for a date) words the question's title and its button.
      */
-    fun confirmSwitch(project: Project, target: String, changes: Map<String, Int>): Boolean
+    fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): Boolean
 
     /**
      * Whether to merge [source] although the roots in [changes] (root name → number of changed files) have uncommitted
@@ -127,13 +128,13 @@ private class NewBranchDialog(project: Project, roots: List<String>) : DialogWra
 /** The dialogs of [BranchPrompts]. */
 private object DialogPrompts : BranchPrompts {
 
-    override fun confirmSwitch(project: Project, target: String, changes: Map<String, Int>): Boolean = onUiThread {
+    override fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): Boolean = onUiThread {
         val roots = changes.entries.joinToString("\n") { (root, count) -> "$root: $count changed ${if (count == 1) "file" else "files"}" }
         Messages.showOkCancelDialog(
             project,
             "These roots have uncommitted changes:\n$roots\n\nCVS carries them over to $target and may merge them with conflicts.",
-            "Switch to $target",
-            "Switch",
+            "$verb to $target",
+            verb,
             Messages.getCancelButton(),
             Messages.getWarningIcon(),
         ) == Messages.OK

@@ -92,10 +92,11 @@ class UpdateToChangesetTest {
 
         switcher().switch(SwitchTarget.Date(cutoff), listOf(root))
 
-        val date = cutoff.utcText.removeSuffix(" UTC")
-        assertEquals(BranchState(BranchKind.DATE, date), BranchState.read(root))
+        // The indicator shows the cut-off as the dialog names it: in the IDE's time zone, the UTC value in the tooltip.
+        val state = BranchState.read(root)
+        assertEquals(BranchState(BranchKind.DATE, cutoff.localText, cutoff.utcText.removeSuffix(" UTC")), state)
         val indicator = refreshed(project.get()).indicator(BranchFixtures.virtualFile(root.resolve(ONE)))
-        assertEquals("$date (date)", indicator?.text)
+        assertEquals("${cutoff.localText} (date)", indicator?.text)
 
         switcher().switch(SwitchTarget.Trunk, listOf(root))
 
@@ -189,7 +190,7 @@ class UpdateToChangesetTest {
         val report = switcher().switch(SwitchTarget.Date(cutoff(root, "the changeset")), listOf(root))
 
         val date = cutoff(root, "the changeset").localText
-        assertEquals(listOf("switch to the trunk as of $date: {${root.fileName}=1}"), prompts.asked)
+        assertEquals(listOf("update to the trunk as of $date: {${root.fileName}=1}"), prompts.asked)
         assertEquals(null, report)
         assertEquals("one, alice's edit\n", text(root, ONE))
         assertEquals("two, later\n", text(root, TWO))

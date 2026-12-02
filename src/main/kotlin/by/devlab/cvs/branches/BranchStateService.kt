@@ -266,8 +266,8 @@ class BranchStateService(private val project: Project) : Disposable {
                 val previous = current.associateBy { it.path }
                 val roots = states.map { (path, state) ->
                     // A count made for another state says nothing about this one: 0 until the scan is done.
-                    val kept = previous[path]?.status?.takeIf { it.state == state }?.mixedFiles ?: 0
-                    Root(path, path.fileName?.toString() ?: path.toString(), RootStatus(state, kept))
+                    val kept = previous[path]?.status?.takeIf { it.state == state } ?: RootStatus(state)
+                    Root(path, path.fileName?.toString() ?: path.toString(), kept)
                 }
                 toScan = roots.filter { root ->
                     val before = previous[root.path]
@@ -296,7 +296,7 @@ class BranchStateService(private val project: Project) : Disposable {
         for ((index, root) in roots.withIndex()) {
             if (disposed || project.isDisposed) return
             val count = try {
-                MixedScan.count(root) { dir ->
+                MixedScan.scan(root) { dir ->
                     onScanDirectory(dir)
                     if (disposed || generation != scanGeneration) throw ScanStopped()
                     watch(dir)
@@ -314,7 +314,7 @@ class BranchStateService(private val project: Project) : Disposable {
                     stale = true
                     current
                 } else {
-                    current.map { if (it.path == root) it.copy(status = it.status.copy(mixedFiles = count)) else it }
+                    current.map { if (it.path == root) it.copy(status = RootStatus.of(it.status.state, count)) else it }
                 }
             }
             if (stale) {
