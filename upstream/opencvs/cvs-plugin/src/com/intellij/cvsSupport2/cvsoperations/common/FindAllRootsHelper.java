@@ -26,6 +26,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileVisitor;
 import com.intellij.vcsUtil.VcsUtil;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
 
 import java.io.IOException;
@@ -37,6 +38,7 @@ import java.util.function.Predicate;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -226,9 +228,47 @@ public class FindAllRootsHelper {
 
   static boolean isCvsWorkingCopyRoot(@NotNull Path directory) {
     final Path admin = directory.resolve(CvsUtil.CVS);
-    return Files.isRegularFile(admin.resolve(CvsUtil.ENTRIES), LinkOption.NOFOLLOW_LINKS) &&
+    // LibreCVS upstream-patch: an Entries being replaced by Entries~ counts as present (see entriesFile).
+    return entriesFile(directory) != null &&
            Files.isRegularFile(admin.resolve(CvsUtil.CVS_ROOT_FILE), LinkOption.NOFOLLOW_LINKS) &&
            Files.isRegularFile(admin.resolve("Repository"), LinkOption.NOFOLLOW_LINKS);
+  }
+
+  /**
+   * LibreCVS upstream-patch: the file that holds the entries of `directory`: CVS/Entries, or CVS/Entries~ while
+   * CVS/Entries is missing; null when there is neither. javacvs replaces Entries by moving the complete Entries~ over
+   * it, and on Windows Entries is missing for tens of milliseconds meanwhile; a reader that then saw no working copy
+   * took its tracked subdirectories for separate roots. Entries is checked again last in case the move finished
+   * between the two checks. Also used by LibreCVS TrackedDirectories.
+   */
+  public static @Nullable Path entriesFile(@NotNull Path directory) {
+    Path admin = directory.resolve(CvsUtil.CVS);
+    Path entries = admin.resolve(CvsUtil.ENTRIES);
+    if (Files.isRegularFile(entries, LinkOption.NOFOLLOW_LINKS)) return entries;
+    Path replacement = admin.resolve(CvsUtil.ENTRIES + "~");
+    if (Files.isRegularFile(replacement, LinkOption.NOFOLLOW_LINKS)) return replacement;
+    return Files.isRegularFile(entries, LinkOption.NOFOLLOW_LINKS) ? entries : null;
+  }
+
+  private static final int ENTRIES_READ_ATTEMPTS = 3;
+
+  /**
+   * LibreCVS upstream-patch: the bytes of the entries of `directory` (see entriesFile). A file that disappears before
+   * it is opened (Entries~ moved over Entries in between) is looked up again, at most three times in all.
+   */
+  public static byte[] readEntries(@NotNull Path directory) throws IOException {
+    for (int attempt = 1; ; attempt++) {
+      Path file = entriesFile(directory);
+      if (file == null) {
+        throw new NoSuchFileException(directory.resolve(CvsUtil.CVS).resolve(CvsUtil.ENTRIES).toString());
+      }
+      try {
+        return readAdmin(file);
+      }
+      catch (NoSuchFileException e) {
+        if (attempt >= ENTRIES_READ_ATTEMPTS) throw e;
+      }
+    }
   }
 
   static boolean isTrackedChild(Path directory) throws IOException {
@@ -261,7 +301,8 @@ public class FindAllRootsHelper {
     /** The admin data of `parent`, or null when it is not a working-copy directory. */
     static ParentAdmin read(@NotNull Path parent) throws IOException {
       if (!isCvsWorkingCopyRoot(parent)) return null;
-      byte[] entries = readAdmin(parent.resolve("CVS/Entries"));
+      // LibreCVS upstream-patch: Entries~ while Entries is being replaced (see entriesFile).
+      byte[] entries = readEntries(parent);
       Path log = parent.resolve("CVS/Entries.Log");
       byte[] logBytes = Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS) ? readAdmin(log) : new byte[0];
       byte[] repositoryBytes = readAdmin(parent.resolve("CVS/Repository"));

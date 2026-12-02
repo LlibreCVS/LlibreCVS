@@ -252,10 +252,14 @@ internal object TrackedDirectories {
         return children.filter { tracks(dir, listed, it) }.sortedBy { it.toString() }
     }
 
-    /** Whether [dir] has the administrative files of a CVS working-copy directory. */
+    /**
+     * Whether [dir] has the administrative files of a CVS working-copy directory; a CVS/Entries being replaced by
+     * CVS/Entries~ counts as present (`FindAllRootsHelper.entriesFile`).
+     */
     fun isWorkingCopyDirectory(dir: Path): Boolean {
         val admin = dir.resolve("CVS")
-        return listOf("Entries", "Root", "Repository").all { Files.isRegularFile(admin.resolve(it), LinkOption.NOFOLLOW_LINKS) }
+        return FindAllRootsHelper.entriesFile(dir) != null &&
+            listOf("Root", "Repository").all { Files.isRegularFile(admin.resolve(it), LinkOption.NOFOLLOW_LINKS) }
     }
 
     /** Whether [dir] is a working-copy directory that its parent does not track: a root of its own. */
@@ -266,7 +270,11 @@ internal object TrackedDirectories {
     }
 
     private fun listedNames(dir: Path): Set<String> {
-        val entries = bytes(dir.resolve("CVS/Entries"))
+        val entries = try {
+            FindAllRootsHelper.readEntries(dir)
+        } catch (_: IOException) {
+            ByteArray(0)
+        }
         val log = bytes(dir.resolve("CVS/Entries.Log"))
         val names = HashSet<String>()
         for (charset in adminFileCharsets()) {

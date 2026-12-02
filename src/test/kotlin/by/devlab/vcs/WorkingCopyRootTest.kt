@@ -290,6 +290,40 @@ class WorkingCopyRootTest {
         }
     }
 
+    @Test
+    @DisplayName("Tracked subdirectory stays tracked while the parent's Entries is replaced")
+    fun trackedSubdirectoryStaysTrackedWhileTheParentsEntriesIsReplaced() {
+        val top = topWorkingCopy()
+        val src = trackedSubdirectory(top, "src")
+        // javacvs writes the new entries to Entries~ and moves it over Entries; on Windows Entries is missing meanwhile.
+        Files.move(top.resolve("CVS/Entries"), top.resolve("CVS/Entries~"))
+
+        assertFalse(isRoot(src))
+        assertEquals(listOf(src), TrackedDirectories.of(top))
+        assertEquals(listOf(normalized(top)), walkCountingReads(listOf(top)).first)
+    }
+
+    @Test
+    @DisplayName("Directory whose Entries is being replaced is a working-copy root")
+    fun directoryWhoseEntriesIsBeingReplacedIsAWorkingCopyRoot() {
+        val top = topWorkingCopy()
+        Files.move(top.resolve("CVS/Entries"), top.resolve("CVS/Entries~"))
+
+        assertTrue(isRoot(top))
+        assertTrue(TrackedDirectories.isWorkingCopyDirectory(top))
+    }
+
+    @Test
+    @DisplayName("Entries in place wins over Entries~")
+    fun entriesInPlaceWinsOverEntriesTilde() {
+        val top = topWorkingCopy()
+        val src = trackedSubdirectory(top, "src")
+        Files.write(top.resolve("CVS/Entries~"), ByteArray(0))
+
+        assertFalse(isRoot(src))
+        assertEquals(listOf(src), TrackedDirectories.of(top))
+    }
+
     /** `<parent>/<name>`, a working-copy directory listed in [parent]'s entries whose repository continues its own. */
     private fun trackedSubdirectory(parent: Path, name: String): Path {
         val parentRepository = Files.readString(parent.resolve("CVS/Repository")).trim().trimEnd('/')
