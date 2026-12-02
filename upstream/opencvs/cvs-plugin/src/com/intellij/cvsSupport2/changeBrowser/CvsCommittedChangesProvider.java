@@ -139,7 +139,8 @@ public class CvsCommittedChangesProvider implements CachingCommittedChangesProvi
   @Override
   public Pair<CvsChangeList, FilePath> getOneList(@NotNull VirtualFile file, VcsRevisionNumber number) throws VcsException {
     final File ioFile = new File(file.getPath());
-    final FilePath filePath = VcsContextFactory.SERVICE.getInstance().createFilePathOn(ioFile);
+    // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
+    final FilePath filePath = VcsContextFactory.getInstance().createFilePathOn(ioFile);
     final VirtualFile vcsRoot = ProjectLevelVcsManager.getInstance(myProject).getVcsRootFor(filePath);
     final CvsRepositoryLocation cvsLocation = getLocationFor(filePath);
     if (cvsLocation == null) return null;

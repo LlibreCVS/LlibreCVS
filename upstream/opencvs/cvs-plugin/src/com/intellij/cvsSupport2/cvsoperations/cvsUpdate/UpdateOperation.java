@@ -148,7 +148,8 @@ public class UpdateOperation extends CvsOperationOnFiles {
 
   @Override
   public boolean fileIsUnderProject(File file) {
-    final FilePath path = VcsContextFactory.SERVICE.getInstance().createFilePathOn(file);
+    // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
+    final FilePath path = VcsContextFactory.getInstance().createFilePathOn(file);
     if (!super.fileIsUnderProject(file)) {
       return false;
     }

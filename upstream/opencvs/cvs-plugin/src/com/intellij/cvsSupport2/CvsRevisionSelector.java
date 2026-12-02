@@ -36,7 +36,8 @@ public class CvsRevisionSelector implements RevisionSelector {
   @Override
   @Nullable public VcsRevisionNumber selectNumber(VirtualFile file) {
     final SelectFileVersionDialog selector = new SelectFileVersionDialog(
-      VcsContextFactory.SERVICE.getInstance().createFilePathOn(file),
+      // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
+      VcsContextFactory.getInstance().createFilePathOn(file),
       myProject);
 
     if (selector.showAndGet()) {

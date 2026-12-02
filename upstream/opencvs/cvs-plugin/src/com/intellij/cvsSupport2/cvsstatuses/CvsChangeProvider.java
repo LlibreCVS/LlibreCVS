@@ -211,7 +211,8 @@ public class CvsChangeProvider implements ChangeProvider {
   private void processEntriesIn(@NotNull VirtualFile dir, VcsDirtyScope scope, ChangelistBuilder builder, boolean recursively,
                                 Collection<VirtualFile> cvsRoots, Collection<Path> cvsRootPaths,
                                 final ProgressIndicator progress, Set<String> visitedDirectories) throws VcsException {
-    final FilePath path = VcsContextFactory.SERVICE.getInstance().createFilePathOn(dir);
+    // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
+    final FilePath path = VcsContextFactory.getInstance().createFilePathOn(dir);
     if (myVcsManager.getVcsFor(path) != myVcs) return;
     if (!visitedDirectories.add(normalizeDirtyPath(path))) return;
     // A recursive dirty directory already authorizes its complete subtree. IDEA 232 does not
@@ -514,7 +515,8 @@ public class CvsChangeProvider implements ChangeProvider {
         builder.processSwitchedFile(dir, caption, true);
       }
     }
-    else if (!scope.belongsTo(VcsContextFactory.SERVICE.getInstance().createFilePathOn(parentDir))) {
+    // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
+    else if (!scope.belongsTo(VcsContextFactory.getInstance().createFilePathOn(parentDir))) {
       // check if we're doing a partial refresh below a switched dir (IDEADEV-16611)
       final String parentBranch = myChangeListManager.getSwitchedBranch(parentDir);
       if (parentBranch != null) {

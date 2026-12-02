@@ -45,7 +45,8 @@ class CvsCheckinHandlerFactory extends VcsCheckinHandlerFactory {
           if (vcsRoot == null || vcsRoot.getVcs() != cvs) {
             continue;
           }
-          files.add(VcsContextFactory.SERVICE.getInstance().createFilePathOn(root));
+          // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
+          files.add(VcsContextFactory.getInstance().createFilePathOn(root));
         }
         return new AdditionalOptionsPanel(CvsConfiguration.getInstance(project), files, project);
       }

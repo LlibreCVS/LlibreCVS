@@ -100,7 +100,8 @@ public class RemoveLocallyFileOrDirectoryAction extends ActionOnSelectedElement 
   private static List<FilePath> filesToFilePaths(final ArrayList<File> files) {
     final List<FilePath> result = new ArrayList<>();
     for(File f: files) {
-      result.add(VcsContextFactory.SERVICE.getInstance().createFilePathOn(f, false));
+      // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
+      result.add(VcsContextFactory.getInstance().createFilePathOn(f, false));
     }
     return result;
   }

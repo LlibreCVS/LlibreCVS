@@ -54,7 +54,8 @@ public class CvsContentRevision implements ByteBackedContentRevision {
                             final CvsEnvironment environment,
                             final Project project) {
     myFile = file;
-    myLocalFile = VcsContextFactory.SERVICE.getInstance().createFilePathOn(localFile);
+    // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
+    myLocalFile = VcsContextFactory.getInstance().createFilePathOn(localFile);
     myRevision = revision;
     myEnvironment = environment;
     myProject = project;

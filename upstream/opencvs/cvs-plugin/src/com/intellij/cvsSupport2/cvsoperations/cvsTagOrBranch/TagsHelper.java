@@ -118,7 +118,8 @@ public class TagsHelper {
       if (root == null || !seen.add(root)) {
         continue;
       }
-      roots.add(VcsContextFactory.SERVICE.getInstance().createFilePathOn(root));
+      // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
+      roots.add(VcsContextFactory.getInstance().createFilePathOn(root));
     }
     return roots;
   }

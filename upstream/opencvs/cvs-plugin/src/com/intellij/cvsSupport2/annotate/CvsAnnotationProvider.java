@@ -58,7 +58,8 @@ public class CvsAnnotationProvider implements AnnotationProvider{
     final boolean binary = annotateBinary(virtualFile, root);
     final AnnotateOperation operation = executeOperation(cvsLightweightFile, revision, root, binary, true);
 
-    final FilePath filePath = VcsContextFactory.SERVICE.getInstance().createFilePathOn(virtualFile);
+    // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
+    final FilePath filePath = VcsContextFactory.getInstance().createFilePathOn(virtualFile);
     final List<VcsFileRevision> revisions = myCvsHistoryProvider.createRevisions(filePath);
     final Annotation[] lineAnnotations = operation.getLineAnnotations();
     adjustAnnotation(revisions, lineAnnotations);
@@ -86,7 +87,8 @@ public class CvsAnnotationProvider implements AnnotationProvider{
     final Annotation[] lineAnnotations = annotateOperation.getLineAnnotations();
     final List<VcsFileRevision> revisions;
     if (hasLocalFile) {
-      final FilePath filePath = VcsContextFactory.SERVICE.getInstance().createFilePathOn(cvsVirtualFile);
+      // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
+      final FilePath filePath = VcsContextFactory.getInstance().createFilePathOn(cvsVirtualFile);
       revisions = myCvsHistoryProvider.createRevisions(filePath);
       // in annotation cvs returns only 8 symbols of username
       // try to find usernames in history and use them
