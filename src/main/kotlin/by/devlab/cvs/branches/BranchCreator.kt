@@ -42,6 +42,7 @@ class BranchCreator(private val project: Project, private val prompts: BranchPro
         val existing = roots.filter { lists.list(it)?.branches?.contains(branch) == true }
         var recreate = false
         var partialSkipped = emptySet<Path>()
+        var choice = SwitchChoice.SWITCH
         if (existing.isNotEmpty()) {
             when (prompts.askExistingBranch(project, branch, existing.map(BranchSwitcher::rootName))) {
                 ExistingBranchChoice.CANCEL -> return null
@@ -56,7 +57,7 @@ class BranchCreator(private val project: Project, private val prompts: BranchPro
                         ?: return null
                     partialSkipped = steps.filter { it.skip != null }.mapTo(HashSet()) { it.root }
                     val changes = switcher.uncommittedChanges(steps.filter { it.skip == null })
-                    val choice = if (changes.isEmpty()) SwitchChoice.SWITCH else prompts.confirmSwitch(project, SwitchTarget.Branch(branch).verb, branch, changes)
+                    choice = if (changes.isEmpty()) SwitchChoice.SWITCH else prompts.confirmSwitch(project, SwitchTarget.Branch(branch).verb, branch, changes)
                     if (choice == SwitchChoice.CANCEL) return null
                 }
             }
@@ -68,51 +69,67 @@ class BranchCreator(private val project: Project, private val prompts: BranchPro
         val skipped = ArrayList<Pair<String, String>>()
         val conflicts = ArrayList<String>()
         val failed = ArrayList<Pair<String, String>>()
-        for (root in roots) {
-            val name = BranchSwitcher.rootName(root)
-            val use = root in existing && !recreate
-            if (use && root in partialSkipped) {
-                skipped += name to BranchSwitcher.PARTIAL
-                continue
-            }
-            if (use && !request.switch) {
-                skipped += name to "already has $branch"
-                continue
-            }
-            if (!use) {
-                // Override (`tag -b -F -B`) only for a branch the user chose to recreate; never automatically, even
-                // when CVS answers that the branch exists because the list was stale (decision 10).
-                val error = tag(root, branch, override = root in existing, readOnly)
-                if (error != null) {
+        val run = {
+            for (root in roots) {
+                val name = BranchSwitcher.rootName(root)
+                val use = root in existing && !recreate
+                if (use && root in partialSkipped) {
+                    skipped += name to BranchSwitcher.PARTIAL
+                    continue
+                }
+                if (use && !request.switch) {
+                    skipped += name to "already has $branch"
+                    continue
+                }
+                if (!use) {
+                    // Override (`tag -b -F -B`) only for a branch the user chose to recreate; never automatically, even
+                    // when CVS answers that the branch exists because the list was stale (decision 10).
+                    val error = tag(root, branch, override = root in existing, readOnly)
+                    if (error != null) {
+                        CvsRunner.refresh(project, root)
+                        failed += name to error
+                        continue
+                    }
+                    lists.add(root, branch)
+                    // A recreated branch is on every file of the root now: its old counts no longer hold (decision 24).
+                    if (root in existing) lists.forget(root, branch)
+                }
+                // The merged edits of an unfinished merge must not travel to the new branch (cvs-branch-merge decision 15).
+                val unfinished = if (request.switch) MergeService.getInstance(project).unfinished(root) else null
+                if (unfinished != null) {
                     CvsRunner.refresh(project, root)
-                    failed += name to error
+                    skipped += name to "unfinished merge of ${unfinished.source}; " +
+                        if (use) "not switched" else "the branch was created, not switched"
                     continue
                 }
-                lists.add(root, branch)
-                // A recreated branch is on every file of the root now: its old counts no longer hold (decision 24).
-                if (root in existing) lists.forget(root, branch)
-            }
-            // The merged edits of an unfinished merge must not travel to the new branch (cvs-branch-merge decision 15).
-            val unfinished = if (request.switch) MergeService.getInstance(project).unfinished(root) else null
-            if (unfinished != null) {
-                CvsRunner.refresh(project, root)
-                skipped += name to "unfinished merge of ${unfinished.source}; " +
-                    if (use) "not switched" else "the branch was created, not switched"
-                continue
-            }
-            if (request.switch) {
-                // The tag and the switch run as two handlers, so that a branch made before a failed switch still enters
-                // the list and the report says which step failed (design.md, Risks).
-                val result = switcher.update(root, SwitchTarget.Branch(branch))
-                if (result.error != null) {
-                    failed += name to if (use) result.error else "the branch was created, the switch failed: ${result.error}"
-                    continue
+                if (request.switch) {
+                    // The tag and the switch run as two handlers, so that a branch made before a failed switch still enters
+                    // the list and the report says which step failed (design.md, Risks).
+                    val result = switcher.update(root, SwitchTarget.Branch(branch))
+                    if (result.error != null) {
+                        failed += name to if (use) result.error else "the branch was created, the switch failed: ${result.error}"
+                        continue
+                    }
+                    conflicts += result.conflicts
+                } else {
+                    CvsRunner.refresh(project, root)
                 }
-                conflicts += result.conflicts
-            } else {
-                CvsRunner.refresh(project, root)
+                if (use) switchedExisting += name else given += name
             }
-            if (use) switchedExisting += name else given += name
+        }
+        val shelfNotes = if (choice == SwitchChoice.SHELVE_AND_SWITCH) {
+            // Only the roots that switch to the existing branch are shelved; a skipped root keeps its edits in place
+            // (shelve-and-switch decisions 7, 12).
+            val merges = MergeService.getInstance(project)
+            val switching = existing.filter { it !in partialSkipped && merges.unfinished(it) == null }
+                .map { BranchSwitcher.Step(it, BranchSwitcher.rootName(it), null) }
+            val outcome = switcher.shelf.around(SwitchTarget.Branch(branch), switching, run)
+            // Shelving or reverting failed: no root was given the branch or switched.
+            outcome.failed.firstOrNull()?.let { (_, reason) -> roots.forEach { failed += BranchSwitcher.rootName(it) to reason } }
+            outcome.notes
+        } else {
+            run()
+            emptyList()
         }
         val label = when {
             recreate && request.switch -> "Created or recreated and switched"
@@ -120,8 +137,8 @@ class BranchCreator(private val project: Project, private val prompts: BranchPro
             request.switch -> "Created and switched"
             else -> "Created"
         }
-        val notes = if (switchedExisting.isEmpty()) emptyList() else listOf("Switched to the existing branch: ${switchedExisting.joinToString(", ")}")
-        return BranchReport("New branch $branch", given, skipped, conflicts, failed, switchedLabel = label, notes = notes)
+        val existingNote = if (switchedExisting.isEmpty()) emptyList() else listOf("Switched to the existing branch: ${switchedExisting.joinToString(", ")}")
+        return BranchReport("New branch $branch", given, skipped, conflicts, failed, switchedLabel = label, notes = existingNote + shelfNotes)
     }
 
     /**
