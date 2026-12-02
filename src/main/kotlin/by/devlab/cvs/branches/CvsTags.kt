@@ -56,7 +56,8 @@ internal object CvsTags {
 
     /**
      * Runs `rtag <arguments> <module>` on the module of the working copy [root]. Returns the CVS error, the server's
-     * "cannot find module" message, a message [isError] accepts, or that the command did not run; null on success.
+     * "cannot find module" message, or a message [isError] accepts (a command that did not run is a CVS error of
+     * [CvsRunner.run]); null on success.
      */
     private fun rtag(
         project: Project,
@@ -72,9 +73,7 @@ internal object CvsTags {
         val operation = RtagOperation(settings, arguments + modulePath(settings, module))
         val messages = ArrayList<String>()
         val error = CvsRunner.run(project, CommandCvsHandler(title, operation, false)) { messages += it }
-        return error
-            ?: messages.firstOrNull { CANNOT_FIND.matches(it.trim()) || isError(it) }
-            ?: if (!operation.executed) "rtag did not run: CVS root ${settings.cvsRootAsString} is offline or the login failed" else null
+        return error ?: messages.firstOrNull { CANNOT_FIND.matches(it.trim()) || isError(it) }
     }
 
     /**
@@ -92,8 +91,8 @@ internal object CvsTags {
 
     /**
      * The `rlog -r<branch>` of the module of the working copy [root] (cvs-branch-delete decision 14): per RCS file of
-     * the whole module, Attic included, its symbolic names and the revisions on [branch]. Throws on a CVS error, or
-     * when the command did not run.
+     * the whole module, Attic included, its symbolic names and the revisions on [branch]. Throws on a CVS error (also
+     * when the command did not run).
      */
     fun branchLog(project: Project, root: Path, branch: String): List<LogInformation> {
         val dir = directory(root) ?: throw IllegalStateException("cannot find $root")
@@ -109,7 +108,6 @@ internal object CvsTags {
             ignored = { NO_REVISION in it },
         ) { messages += it }
         (error ?: messages.firstOrNull { CANNOT_FIND.matches(it.trim()) })?.let { throw IllegalStateException(it) }
-        if (!operation.executed) throw IllegalStateException("rlog did not run: CVS root ${settings.cvsRootAsString} is offline or the login failed")
         return operation.files
     }
 
@@ -169,13 +167,8 @@ internal object CvsTags {
     /** `rtag <arguments>` on a repository path (the module is the last argument), without a working copy. */
     private class RtagOperation(settings: CvsConnectionSettings, private val arguments: List<String>) :
         LocalPathIndifferentOperation(settings) {
-        @Volatile
-        var executed = false
-
-        override fun createCommand(root: CvsRootProvider, environment: CvsExecutionEnvironment): Command {
-            executed = true
-            return RtagArgumentsCommand(arguments)
-        }
+        override fun createCommand(root: CvsRootProvider, environment: CvsExecutionEnvironment): Command =
+            RtagArgumentsCommand(arguments)
 
         override fun getOperationName(): String = "rtag"
     }
@@ -199,15 +192,10 @@ internal object CvsTags {
     /** `rlog <arguments>` on a repository path (the module is the last argument), collecting each file's log. */
     private class RlogOperation(settings: CvsConnectionSettings, private val arguments: List<String>) :
         LocalPathIndifferentOperation(settings) {
-        @Volatile
-        var executed = false
-
         val files = ArrayList<LogInformation>()
 
-        override fun createCommand(root: CvsRootProvider, environment: CvsExecutionEnvironment): Command {
-            executed = true
-            return RlogCommand(arguments)
-        }
+        override fun createCommand(root: CvsRootProvider, environment: CvsExecutionEnvironment): Command =
+            RlogCommand(arguments)
 
         override fun fileInfoGenerated(info: Any?) {
             super.fileInfoGenerated(info)
