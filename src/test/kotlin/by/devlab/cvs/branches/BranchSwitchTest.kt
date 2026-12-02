@@ -6,6 +6,8 @@ import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures.refreshed
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.notification.Notification
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.vcs.changes.ChangeListManagerImpl
@@ -240,6 +242,8 @@ class BranchSwitchTest {
         assertTrue(text.contains("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), text)
         assertTrue("LibreCVS: before switch to BR_RELEASE" in shelves(), "${shelves()}")
         assertEquals(emptyList<String>(), report!!.conflicts)
+        val lists = changeListsTaken(a)
+        for (file in listOf(HEADER, TWO)) assertTrue(lists.getChange(BranchFixtures.virtualFile(a.resolve(file))) != null, "CVS sees $file as modified")
     }
 
     @Test
@@ -347,6 +351,7 @@ class BranchSwitchTest {
         TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
         val removed = a.resolve(TWO)
         Files.delete(removed)
+        // The IDE sees the deletion before the remove handler reads the directory.
         BranchFixtures.virtualFile(removed.parent)
         session.run(CommandCvsHandler.createRemoveFilesHandler(project.get(), listOf(removed.toFile())), project.get())
         assertTrue(session.revision(removed).startsWith("-"), "scheduled for removal")
@@ -408,6 +413,62 @@ class BranchSwitchTest {
         assertTrue(text.contains(error), text)
     }
 
+    // Code review: a shelf written before a later shelf fails does not stay behind.
+    @Test
+    @DisplayName("Partial shelving failure leaves no shelf")
+    fun partialShelvingFailureLeavesNoShelf() {
+        val (a, b) = roots("shelve-partial", branches = listOf("BR_RELEASE"))
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        val lists = changeListsTaken(a)
+        lists.moveChangesTo(lists.addChangeList("Second", null), lists.getChange(BranchFixtures.virtualFile(a.resolve(TWO)))!!)
+        val manager = ShelveChangesManager.getInstance(project.get())
+        val activeBefore = manager.shelvedChangeLists.map { it.description }
+        var calls = 0
+        val failingSecond = ShelvedSwitch(project.get()) { changes, name ->
+            if (++calls == 2) throw IOException("the shelf cannot be written")
+            manager.shelveChanges(changes, name, false)
+        }
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+
+        val report = BranchSwitcher(project.get(), prompts, failingSecond).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+
+        println("${report?.text()}\nactive: ${manager.shelvedChangeLists.map { it.description }}")
+        assertEquals(2, calls)
+        assertSticky(a, "")
+        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+        assertEquals("two, alice's edit\n", TestData.text(a.resolve(TWO), Charsets.UTF_8))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (manager.shelvedChangeLists.map { it.description } != activeBefore && System.nanoTime() < deadline) Thread.sleep(100)
+        assertEquals(activeBefore, manager.shelvedChangeLists.map { it.description }, "no shelf is left on the shelf")
+    }
+
+    // Code review: unsaved editor text goes to the shelf and does not overwrite the switched file afterwards.
+    @Test
+    @DisplayName("Unsaved editor text is shelved")
+    fun unsavedEditorTextIsShelved() {
+        val (a, b) = roots("shelve-unsaved", branches = listOf("BR_RELEASE"), header = true)
+        commitAsBob(a, "BR_RELEASE", HEADER, header("line 2 on the branch"))
+        editLine(a.resolve(HEADER), 8, "line 8, alice's edit")
+        val file = BranchFixtures.virtualFile(a.resolve(HEADER))
+        runInEdtAndWait {
+            val document = FileDocumentManager.getInstance().getDocument(file)!!
+            WriteCommandAction.runWriteCommandAction(project.get()) {
+                document.replaceString(document.getLineStartOffset(6), document.getLineEndOffset(6), "line 7, alice's unsaved edit")
+            }
+        }
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+
+        val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+
+        println(report?.text())
+        assertSticky(a, "BR_RELEASE")
+        val expected = header("line 2 on the branch", "line 8, alice's edit").lines().drop(1).toMutableList()
+        expected[5] = "line 7, alice's unsaved edit"
+        assertEquals(expected, TestData.text(a.resolve(HEADER), Charsets.UTF_8).lines().drop(1))
+        runInEdtAndWait { assertFalse(FileDocumentManager.getInstance().isFileModified(file), "nothing is left unsaved") }
+    }
+
     @Test
     @DisplayName("Revert failure brings the edits back")
     fun revertFailureBringsTheEditsBack() {
@@ -431,7 +492,7 @@ class BranchSwitchTest {
         assertTrue(report.failed.all { it.second.startsWith("could not revert the shelved files: ") }, "${report.failed}")
         assertEquals(emptyList<String>(), report.switched)
         assertTrue(text.contains("could not revert the shelved files: "), text)
-        assertTrue(text.contains("Shelved as 'LibreCVS: before switch to BR_RELEASE': "), text)
+        assertTrue(text.contains("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), text)
     }
 
     // Review focus 3: only the root with edits has a shelf, and the failed root names none.

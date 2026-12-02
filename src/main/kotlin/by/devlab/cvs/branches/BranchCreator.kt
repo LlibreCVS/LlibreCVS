@@ -124,8 +124,13 @@ class BranchCreator(private val project: Project, private val prompts: BranchPro
             val switching = existing.filter { it !in partialSkipped && merges.unfinished(it) == null }
                 .map { BranchSwitcher.Step(it, BranchSwitcher.rootName(it), null) }
             val outcome = switcher.shelf.around(SwitchTarget.Branch(branch), switching, run)
-            // Shelving or reverting failed: no root was given the branch or switched.
-            outcome.failed.firstOrNull()?.let { (_, reason) -> roots.forEach { failed += BranchSwitcher.rootName(it) to reason } }
+            // Shelving or reverting failed: no root was given the branch or switched; a partial root stays skipped.
+            outcome.failed.firstOrNull()?.let { (_, reason) ->
+                for (root in roots) {
+                    val name = BranchSwitcher.rootName(root)
+                    if (root in partialSkipped) skipped += name to BranchSwitcher.PARTIAL else failed += name to reason
+                }
+            }
             outcome.notes
         } else {
             run()

@@ -34,11 +34,11 @@ private val LOG = logger<ShelvedSwitch>()
 internal class ShelvedSwitch(
     private val project: Project,
     private val shelve: (Collection<Change>, String) -> ShelvedChangeList = { changes, name ->
-        ShelveChangesManager.getInstance(project).shelveChanges(changes, name, false)
+        shelf(project).shelveChanges(changes, name, false)
     },
 ) {
 
-    /** One written shelf: the change list it came from ([listId], [listName]) and the shelved [files]. */
+    /** One written shelf [name]d [list]: the id of the change list it came from ([listId]) and the shelved [files]. */
     class Shelf(val name: String, val list: ShelvedChangeList, val listId: String, val files: List<FilePath>)
 
     /** The shelves of one Shelve and Switch; empty when no modified file lies under the switched paths. */
@@ -93,6 +93,9 @@ internal class ShelvedSwitch(
      * (with ` (<list name>)` when more than one list has such files, decision 11). Nothing in the working copy changes.
      */
     fun shelve(paths: List<Path>, target: SwitchTarget): Shelved {
+        // Unsaved editor text first goes to disk, as Git's smart checkout does: the shelf takes the editor's text, and
+        // the revert and the update rewrite the disk, so an unsaved document would later overwrite the switched file.
+        ApplicationManager.getApplication().invokeAndWait { FileDocumentManager.getInstance().saveAllDocuments() }
         val byList = LocalChanges.changes(project, paths)
             // Only modified files (decision 16); the CVS change provider also lists the directory of a removed file.
             .mapValues { (_, changes) -> changes.filter { it.type == Change.Type.MODIFICATION && it.afterRevision?.file?.isDirectory == false } }
@@ -109,6 +112,9 @@ internal class ShelvedSwitch(
         } catch (e: Exception) {
             if (e is ControlFlowException) throw e
             LOG.warn("Could not shelve the changes before a switch to ${target.text}", e)
+            // The shelves already written are taken off the shelf again: their files are untouched, so the unshelve
+            // finds the edits in place and recycles the shelf, and nothing is left behind (decision 10).
+            if (shelves.isNotEmpty()) restoreNonCancellable(Handle(shelves))
             Shelved(null, e.message ?: e.toString())
         }
     }
@@ -135,7 +141,7 @@ internal class ShelvedSwitch(
      * decision 6) and returns one report note per shelf (decision 11). What cannot be applied stays on the shelf.
      */
     fun restore(handle: Handle): List<String> {
-        val manager = ShelveChangesManager.getInstance(project)
+        val manager = shelf(project)
         val lists = ChangeListManager.getInstance(project)
         val files = handle.shelves.flatMap { it.files }.distinct()
         val before = files.associateWith { it.ioFile.lastModified() }
@@ -154,16 +160,22 @@ internal class ShelvedSwitch(
                 "Shelved as '${shelf.name}': not every edit could be restored; the rest stays on the shelf"
             }
         }
-        saveDocuments(files)
-        files.filter { it.ioFile.lastModified() != before[it] }.forEach(::markModified)
-        // The unshelve moves its changes into the target list only once the change list sees them; the files became
-        // modified for CVS just now, so they are moved here after the change list took them in (decision 6).
-        val updated = LocalChanges.updated(project, files.mapNotNull { it.parentPath?.ioFile?.toPath() }.distinct())
-        for (shelf in handle.shelves) {
-            val target = updated.getChangeList(shelf.listId) ?: updated.defaultChangeList
-            val changes = shelf.files.mapNotNull { file -> file.virtualFile?.let(updated::getChange) }
-                .filter { updated.getChangeList(it)?.id != target.id }
-            if (changes.isNotEmpty()) updated.moveChangesTo(target, *changes.toTypedArray())
+        // What follows only tidies up after the unshelve; a failure in it must not cost the report its notes.
+        try {
+            saveDocuments(files)
+            files.filter { it.ioFile.lastModified() != before[it] }.forEach(::markModified)
+            // The unshelve moves its changes into the target list only once the change list sees them; the files became
+            // modified for CVS just now, so they are moved here after the change list took them in (decision 6).
+            val updated = LocalChanges.updated(project, files.mapNotNull { it.parentPath?.ioFile?.toPath() }.distinct())
+            for (shelf in handle.shelves) {
+                val target = updated.getChangeList(shelf.listId) ?: updated.defaultChangeList
+                val changes = shelf.files.mapNotNull { file -> file.virtualFile?.let(updated::getChange) }
+                    .filter { updated.getChangeList(it)?.id != target.id }
+                if (changes.isNotEmpty()) updated.moveChangesTo(target, *changes.toTypedArray())
+            }
+        } catch (e: Exception) {
+            if (e is ControlFlowException) throw e
+            LOG.warn("Could not finish restoring the shelved files", e)
         }
         return notes
     }
@@ -202,3 +214,9 @@ internal class ShelvedSwitch(
         entries.clearCachedEntriesFor(parent)
     }
 }
+
+/**
+ * The project's shelf manager, looked up as a service: `ShelveChangesManager.getInstance` is a Kotlin companion method
+ * in 2026.3 and a static Java method in 2026.1 and 2026.2, so a call compiled against one fails on the other.
+ */
+private fun shelf(project: Project): ShelveChangesManager = project.getService(ShelveChangesManager::class.java)
