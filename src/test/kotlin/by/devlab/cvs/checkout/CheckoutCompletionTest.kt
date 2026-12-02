@@ -3,6 +3,8 @@ package by.devlab.cvs.checkout
 import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.checkout.CheckoutFixtures.BLOCKED
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.progress.runBlockingCancellable
 import com.intellij.openapi.vcs.CheckoutProvider
 import com.intellij.openapi.vcs.VcsKey
 import com.intellij.testFramework.junit5.TestApplication
@@ -20,8 +22,8 @@ import javax.swing.SwingUtilities
 
 /**
  * Capability cvs-operations, requirement "Checkout ends with one problem report that asks before creating the
- * project" (design decision 12): [CheckoutCompletion] after real checkouts on the throwaway server, with recording
- * prompts and a recording listener.
+ * project" (design decision 12) and requirement "Checkout listeners run under a progress indicator off the EDT":
+ * [CheckoutCompletion] after real checkouts on the throwaway server, with recording prompts and a recording listener.
  */
 @TestApplication
 class CheckoutCompletionTest {
@@ -32,30 +34,41 @@ class CheckoutCompletionTest {
         val session = CvsTestSession()
     }
 
-    /** One call the listener got: its name and whether it ran on the EDT. */
-    private data class Call(val name: String, val onEdt: Boolean)
+    /** One call the listener got: its name, whether it ran on the EDT and whether a progress indicator was current. */
+    private data class Call(val name: String, val onEdt: Boolean, val underProgress: Boolean)
 
     /**
-     * Records what the checkout told the "Get from Version Control" listener, with the thread of each call;
-     * [done] is released by `checkoutCompleted`.
+     * Records what the checkout told the "Get from Version Control" listener, with the thread and progress indicator
+     * of each call; like the IDE's project listener, `directoryCheckedOut` runs cancellable blocking code, and what it
+     * throws is kept in [failures]. [done] is released by `checkoutCompleted`.
      */
     private class RecordingListener : CheckoutProvider.Listener {
         val checkedOut: MutableList<File> = Collections.synchronizedList(mutableListOf())
         val calls: MutableList<Call> = Collections.synchronizedList(mutableListOf())
+        val failures: MutableList<Throwable> = Collections.synchronizedList(mutableListOf())
         @Volatile
         var completed = 0
         val done = CountDownLatch(1)
 
         override fun directoryCheckedOut(directory: File, vcs: VcsKey) {
-            calls += Call("directoryCheckedOut", SwingUtilities.isEventDispatchThread())
+            calls += call("directoryCheckedOut")
             checkedOut += directory
+            try {
+                runBlockingCancellable {}
+            }
+            catch (e: Throwable) {
+                failures += e
+            }
         }
 
         override fun checkoutCompleted() {
-            calls += Call("checkoutCompleted", SwingUtilities.isEventDispatchThread())
+            calls += call("checkoutCompleted")
             completed++
             done.countDown()
         }
+
+        private fun call(name: String) =
+            Call(name, SwingUtilities.isEventDispatchThread(), ProgressManager.getInstance().progressIndicator != null)
     }
 
     private val prompts = TestCheckoutPrompts()
@@ -121,17 +134,18 @@ class CheckoutCompletionTest {
     }
 
     @Test
-    @DisplayName("Project is opened off the EDT")
-    fun projectIsOpenedOffTheEdt() {
+    @DisplayName("Project is opened off the EDT under a progress indicator")
+    fun projectIsOpenedOffTheEdtUnderAProgressIndicator() {
         val module = "completion-thread"
         val checkout = CheckoutFixtures.cleanCheckout(session, module)
 
         complete(module, checkout)
 
         assertEquals(
-            listOf(Call("directoryCheckedOut", false), Call("checkoutCompleted", false)),
+            listOf(Call("directoryCheckedOut", false, true), Call("checkoutCompleted", false, true)),
             listener.calls.toList(),
         )
+        assertEquals(emptyList<Throwable>(), listener.failures.toList())
     }
 
     /**

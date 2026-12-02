@@ -1,8 +1,9 @@
 package by.devlab.cvs.checkout
 
 import com.intellij.cvsSupport2.CvsVcs2
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.progress.ProgressIndicator
+import com.intellij.openapi.progress.Task
 import com.intellij.openapi.vcs.CheckoutProvider
 import java.io.File
 
@@ -11,8 +12,9 @@ import java.io.File
  * from the checked-out directories at once; with problems the user is asked first, and on "Don't Create" no project
  * is created while the received files stay on disk. The listener's checkout always completes.
  *
- * Called on the EDT, where the question is asked; the listener is called on a pooled thread, because the IDE's
- * checkout listeners refuse the EDT (design decision 19).
+ * Called on the EDT, where the question is asked; the listener is called in a background task, off the EDT because
+ * the IDE's checkout listeners refuse it (design decision 19), and under a progress indicator because the IDE's
+ * project listener runs cancellable blocking code (`runBlockingCancellable`).
  */
 class CheckoutCompletion(private val prompts: CheckoutPrompts) {
 
@@ -22,13 +24,15 @@ class CheckoutCompletion(private val prompts: CheckoutPrompts) {
         }
         val create = problems.isEmpty() || prompts.askCreateProject(module, problems)
         val opened = if (create) directories else emptyList()
-        ApplicationManager.getApplication().executeOnPooledThread {
-            try {
-                opened.forEach { listener.directoryCheckedOut(it, CvsVcs2.getKey()) }
-            } finally {
-                listener.checkoutCompleted()
+        object : Task.Backgroundable(null, "Opening checked-out project", false) {
+            override fun run(indicator: ProgressIndicator) {
+                try {
+                    opened.forEach { listener.directoryCheckedOut(it, CvsVcs2.getKey()) }
+                } finally {
+                    listener.checkoutCompleted()
+                }
             }
-        }
+        }.queue()
     }
 
     private companion object {
