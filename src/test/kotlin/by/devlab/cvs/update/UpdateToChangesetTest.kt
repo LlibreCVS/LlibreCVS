@@ -199,6 +199,29 @@ class UpdateToChangesetTest {
         assertTrue(session.server.requestLines().drop(requestsBefore).none { it == "Argument -D" }, "no update ran")
     }
 
+    @Test
+    @DisplayName("Shelved edits come back after the update")
+    fun shelvedEditsComeBackAfterTheUpdate() {
+        val root = root("shelved")
+        val lines = (2..6).map { "line $it" }
+        edit(root, TWO, (listOf("line 1, changeset") + lines).joinToString("\n", postfix = "\n"), "the changeset")
+        Thread.sleep(PAUSE)
+        edit(root, TWO, (listOf("line 1, later") + lines).joinToString("\n", postfix = "\n"), "a later edit")
+        TestData.edit(root.resolve(TWO), (listOf("line 1, later") + lines.dropLast(1) + "line 6, alice's edit").joinToString("\n", postfix = "\n").toByteArray())
+        TestData.edit(root.resolve(ONE), "one, alice's edit\n".toByteArray())
+        val outsideTime = Files.getLastModifiedTime(root.resolve(ONE))
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+        val cutoff = cutoff(root, "the changeset")
+
+        val report = switcher().switch(SwitchTarget.Date(cutoff), listOf(root.resolve("dir")))
+
+        println(report?.text())
+        assertEquals((listOf("line 1, changeset") + lines.dropLast(1) + "line 6, alice's edit").joinToString("\n", postfix = "\n"), text(root, TWO))
+        assertEquals("one, alice's edit\n", text(root, ONE))
+        assertEquals(outsideTime, Files.getLastModifiedTime(root.resolve(ONE)), "the file outside the folder is never reverted")
+        assertEquals(listOf("Shelved as 'LibreCVS: before update to the trunk as of ${cutoff.localText}': restored"), report!!.notes)
+    }
+
     // Design decision 17: only the changes inside the chosen folder are confirmed.
     @Test
     @DisplayName("Changes outside the chosen folder are not confirmed")
