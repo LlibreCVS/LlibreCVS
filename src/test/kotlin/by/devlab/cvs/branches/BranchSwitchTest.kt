@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -382,6 +383,77 @@ class BranchSwitchTest {
         assertEquals("one, alice's edit in b\n", TestData.text(b.resolve(ONE), Charsets.UTF_8))
         assertEquals(listOf(b.fileName.toString() to "lacks the branch BR_RELEASE"), report!!.skipped)
         assertEquals(listOf("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), report.notes)
+    }
+
+    @Test
+    @DisplayName("Shelving failure changes nothing")
+    fun shelvingFailureChangesNothing() {
+        val (a, b) = roots("shelve-fails", branches = listOf("BR_RELEASE"))
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        val before = (session.workingFiles(a) + session.workingFiles(b)).associateWith { Files.getLastModifiedTime(it) to Files.readString(it) }
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+        val failing = ShelvedSwitch(project.get()) { _, _ -> throw IOException("the shelf cannot be written") }
+
+        val (report, notification) = notified { BranchSwitcher(project.get(), prompts, failing).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
+
+        val text = shown(notification)
+        println(text)
+        assertEquals(before, (session.workingFiles(a) + session.workingFiles(b)).associateWith { Files.getLastModifiedTime(it) to Files.readString(it) })
+        assertSticky(a, "")
+        assertSticky(b, "")
+        val error = "could not shelve: the shelf cannot be written"
+        assertEquals(listOf(a.fileName.toString() to error, b.fileName.toString() to error), report!!.failed)
+        assertEquals(emptyList<String>(), report.switched)
+        assertTrue(text.contains(error), text)
+    }
+
+    @Test
+    @DisplayName("Revert failure brings the edits back")
+    fun revertFailureBringsTheEditsBack() {
+        val (a, b) = roots("shelve-revert", branches = listOf("BR_RELEASE"))
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+        // The shelf reads the base revision from the server, so the server goes away once the shelf is written; a fresh
+        // checkout keeps no copy of the base revision, so returning the file to it needs the server.
+        val shelf = ShelvedSwitch(project.get()) { changes, name ->
+            ShelveChangesManager.getInstance(project.get()).shelveChanges(changes, name, false).also { unreachable(a) }
+        }
+
+        val (report, notification) = notified { BranchSwitcher(project.get(), prompts, shelf).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
+
+        val text = shown(notification)
+        println(text)
+        assertSticky(a, "")
+        assertSticky(b, "")
+        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+        assertEquals(listOf(a.fileName.toString(), b.fileName.toString()), report!!.failed.map { it.first })
+        assertTrue(report.failed.all { it.second.startsWith("could not revert the shelved files: ") }, "${report.failed}")
+        assertEquals(emptyList<String>(), report.switched)
+        assertTrue(text.contains("could not revert the shelved files: "), text)
+        assertTrue(text.contains("Shelved as 'LibreCVS: before switch to BR_RELEASE': "), text)
+    }
+
+    // Review focus 3: only the root with edits has a shelf, and the failed root names none.
+    @Test
+    @DisplayName("Edits come back after a failed update")
+    fun editsComeBackAfterAFailedUpdate() {
+        val (a, b) = roots("shelve-update", branches = listOf("BR_RELEASE"))
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        unreachable(b)
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+
+        val (report, notification) = notified { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
+
+        val text = shown(notification)
+        println(text)
+        assertSticky(a, "BR_RELEASE")
+        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+        assertEquals(listOf(a.fileName.toString()), report!!.switched)
+        assertEquals(listOf(b.fileName.toString()), report.failed.map { it.first })
+        assertEquals(listOf("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), report.notes)
+        assertTrue(text.contains("Failed: ${b.fileName}: "), text)
+        assertTrue(text.contains("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), text)
     }
 
     @Test
