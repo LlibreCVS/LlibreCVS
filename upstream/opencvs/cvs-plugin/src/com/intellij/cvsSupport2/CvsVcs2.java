@@ -196,6 +196,12 @@ public final class CvsVcs2 extends AbstractVcs implements TransactionProvider, E
     }
   }
 
+  // LibreCVS upstream-patch: the root discovery, for its test hooks.
+  @org.jetbrains.annotations.TestOnly
+  public @NotNull CvsRootDiscovery getRootDiscoveryForTests() {
+    return myRootDiscovery;
+  }
+
   public static CvsVcs2 getInstance(Project project) {
     return (CvsVcs2) ProjectLevelVcsManager.getInstance(project).findVcsByName(NAME);
   }
