@@ -143,7 +143,7 @@ public final class CvsRootDiscovery {
       }), myActivation);
       myConnection = myProject.getMessageBus().connect(myProject);
       myConnection.subscribe(ProjectLevelVcsManager.VCS_CONFIGURATION_CHANGED,
-                             (VcsMappingListener)this::requestScan);
+                             (VcsMappingListener)() -> requestScan(true));
       // LibreCVS upstream-patch: under the default mapping the walk containers follow the content roots.
       myConnection.subscribe(ModuleRootListener.TOPIC, new ModuleRootListener() {
         @Override
@@ -177,17 +177,27 @@ public final class CvsRootDiscovery {
   }
 
   private void requestScan() {
-    ApplicationManager.getApplication().invokeLater(this::scanIfNeeded);
+    requestScan(false);
+  }
+
+  private void requestScan(boolean mappingsChanged) {
+    ApplicationManager.getApplication().invokeLater(() -> scanIfNeeded(mappingsChanged));
   }
 
   private void scanIfNeeded() {
+    scanIfNeeded(false);
+  }
+
+  /** `mappingsChanged`: called for a mapping change event, not for a content-root change, a retry or an idle wake-up. */
+  private void scanIfNeeded(boolean mappingsChanged) {
     if (!myActive || !myInitialized || myProject.isDisposed() || myScanScheduled) return;
     ProjectLevelVcsManager manager = ProjectLevelVcsManager.getInstance(myProject);
     List<VcsDirectoryMapping> mappings = List.copyOf(manager.getDirectoryMappings());
     Input input = new Input(mappings, mappingPaths(mappings));
     if (input.equals(myCompleted)) {
-      // setDirectoryMappings 的平台根刷新可能异步完成；收到映射事件后再标脏一次（只标新发布的根）。
-      markRootsDirty(myNewRoots);
+      // The platform's root refresh after setDirectoryMappings may finish later; the mapping event it sends marks the
+      // newly published roots dirty once more. Content-root events do not, so a project sync does not re-mark them.
+      if (mappingsChanged) markRootsDirty(myNewRoots);
       return;
     }
     if (input.equals(mySuppressed)) return;

@@ -8,6 +8,8 @@ import com.intellij.openapi.vcs.VcsDirectoryMapping;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -74,6 +76,22 @@ public final class CvsRootDiscoveryState implements PersistentStateComponent<Cvs
 
   @Override
   public void loadState(@NotNull Result state) {
-    myState = state;
+    // A path this file system cannot parse (a hand-edited or copied workspace file) counts as no stored result.
+    myState = isReadable(state) ? state : null;
+  }
+
+  private static boolean isReadable(@NotNull Result state) {
+    try {
+      for (List<Mapping> mappings : List.of(state.input, state.mappings)) {
+        for (Mapping mapping : mappings) Path.of(mapping.directory);
+      }
+      for (List<String> paths : List.of(state.walked, state.roots)) {
+        for (String path : paths) Path.of(path);
+      }
+      return true;
+    }
+    catch (InvalidPathException | NullPointerException e) {
+      return false;
+    }
   }
 }

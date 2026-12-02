@@ -1,5 +1,6 @@
 package by.devlab.cvs.branches
 
+import com.intellij.cvsSupport2.cvsExecution.CvsOperationActivity
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.components.Service
@@ -46,7 +47,16 @@ class BranchOperations(private val project: Project) {
         if (!tryStart()) return false
         try {
             object : Task.Backgroundable(project, title, false) {
-                override fun run(indicator: ProgressIndicator) = operation()
+                // One CVS activity for the whole operation: CVS root discovery does not start between the commands
+                // of a switch or merge over several roots.
+                override fun run(indicator: ProgressIndicator) {
+                    val activity = CvsOperationActivity.begin(project)
+                    try {
+                        operation()
+                    } finally {
+                        activity.end()
+                    }
+                }
 
                 override fun onFinished() = finish()
             }.queue()
