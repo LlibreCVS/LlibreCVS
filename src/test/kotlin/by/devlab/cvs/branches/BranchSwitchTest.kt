@@ -4,11 +4,16 @@ import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.CvsTestSession.UpdateOptions
 import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures.refreshed
+import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.notification.Notification
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.registry.Registry
+import com.intellij.openapi.vcs.changes.ChangeListManagerImpl
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.changes.shelf.ShelveChangesManager
 import com.intellij.testFramework.junit5.TestApplication
+import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.junit5.fixture.tempPathFixture
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -37,6 +42,7 @@ class BranchSwitchTest {
         const val TWO = "dir/two.txt"
         const val GONE = "gone.txt"
         const val HEADER = "header.txt"
+        const val ADDED = "added.txt"
     }
 
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
@@ -258,6 +264,127 @@ class BranchSwitchTest {
     }
 
     @Test
+    @DisplayName("Edits come back into their change list")
+    fun editsComeBackIntoTheirChangeList() {
+        val (a, b) = roots("shelve-lists", branches = listOf("BR_RELEASE"))
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        val lists = changeListsTaken(a)
+        val default = lists.defaultChangeList.name
+        val second = lists.addChangeList("Second", null)
+        lists.moveChangesTo(second, lists.getChange(BranchFixtures.virtualFile(a.resolve(TWO)))!!)
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+
+        val report = recording(a).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+
+        println("${report?.text()}\n$shelved")
+        assertSticky(a, "BR_RELEASE")
+        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+        assertEquals("two, alice's edit\n", TestData.text(a.resolve(TWO), Charsets.UTF_8))
+        awaitChangeLists(a, mapOf(ONE to default, TWO to "Second"))
+        assertEquals(
+            mapOf("LibreCVS: before switch to BR_RELEASE ($default)" to listOf(ONE), "LibreCVS: before switch to BR_RELEASE (Second)" to listOf(TWO)),
+            shelved,
+        )
+    }
+
+    // Review focus 4: with change lists disabled every edit is in the default list.
+    @Test
+    @DisplayName("Change lists disabled")
+    fun changeListsDisabled() {
+        val (a, b) = roots("shelve-nolists", branches = listOf("BR_RELEASE"))
+        val disposable = Disposer.newDisposable()
+        try {
+            runInEdtAndWait { Registry.get("vcs.disable.changelists").setValue(true, disposable) }
+            TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+            TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+            val lists = changeListsTaken(a)
+            assertFalse(lists.areChangeListsEnabled(), "change lists are disabled")
+            prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+
+            val report = recording(a).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+
+            println("${report?.text()}\n$shelved")
+            assertSticky(a, "BR_RELEASE")
+            assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+            assertEquals("two, alice's edit\n", TestData.text(a.resolve(TWO), Charsets.UTF_8))
+            assertEquals(mapOf("LibreCVS: before switch to BR_RELEASE" to listOf(ONE, TWO).sorted()), shelved)
+            awaitChangeLists(a, mapOf(ONE to lists.defaultChangeList.name, TWO to lists.defaultChangeList.name))
+            assertEquals(listOf("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), report!!.notes)
+        } finally {
+            runInEdtAndWait { Disposer.dispose(disposable) }
+        }
+    }
+
+    @Test
+    @DisplayName("Added file is carried over")
+    fun addedFileIsCarriedOver() {
+        val (a, b) = roots("shelve-added", branches = listOf("BR_RELEASE"))
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        val added = a.resolve(ADDED)
+        TestData.write(added, "added by alice\n".toByteArray())
+        BranchFixtures.virtualFile(a).refresh(false, true)
+        session.add(project.get(), added)
+        assertEquals("0", session.revision(added), "scheduled for addition")
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+
+        val report = recording(a).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+
+        println("${report?.text()}\n$shelved")
+        assertEquals(mapOf("LibreCVS: before switch to BR_RELEASE" to listOf(ONE)), shelved)
+        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+        assertEquals("added by alice\n", TestData.text(added, Charsets.UTF_8))
+        assertEquals("0", session.revision(added), "still scheduled for addition")
+        assertEquals("BR_RELEASE", session.stickyTag(a.resolve(ONE)))
+    }
+
+    // Review focus 1: a file scheduled for removal is neither shelved nor reverted and stays scheduled.
+    @Test
+    @DisplayName("Removed file is carried over")
+    fun removedFileIsCarriedOver() {
+        val (a, b) = roots("shelve-removed", branches = listOf("BR_RELEASE"))
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        val removed = a.resolve(TWO)
+        Files.delete(removed)
+        BranchFixtures.virtualFile(removed.parent)
+        session.run(CommandCvsHandler.createRemoveFilesHandler(project.get(), listOf(removed.toFile())), project.get())
+        assertTrue(session.revision(removed).startsWith("-"), "scheduled for removal")
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+
+        val report = recording(a).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+
+        println("${report?.text()}\n$shelved")
+        assertEquals(mapOf("LibreCVS: before switch to BR_RELEASE" to listOf(ONE)), shelved)
+        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+        assertFalse(Files.exists(removed), "the removed file stays deleted")
+        assertTrue(session.revision(removed).startsWith("-"), "still scheduled for removal: ${session.revision(removed)}")
+        assertEquals("BR_RELEASE", session.stickyTag(a.resolve(ONE)))
+    }
+
+    @Test
+    @DisplayName("Skipped root keeps its edits in place")
+    fun skippedRootKeepsItsEditsInPlace() {
+        val (a, b) = roots("shelve-skipped", branches = emptyList())
+        session.branch(a.fileName.toString(), "BR_RELEASE")
+        BranchListService.getInstance(project.get()).set(a, listOf("BR_RELEASE"), System.currentTimeMillis())
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        TestData.edit(b.resolve(ONE), "one, alice's edit in b\n".toByteArray())
+        val untouched = session.workingFiles(b).associateWith { Files.getLastModifiedTime(it) }
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+
+        val report = recording(a).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+
+        println("${report?.text()}\n$shelved")
+        assertEquals(mapOf("LibreCVS: before switch to BR_RELEASE" to listOf(ONE)), shelved, "only module-a's edits are shelved")
+        assertSticky(a, "BR_RELEASE")
+        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+        assertEquals(untouched, session.workingFiles(b).associateWith { Files.getLastModifiedTime(it) }, "module-b is never reverted")
+        assertEquals("one, alice's edit in b\n", TestData.text(b.resolve(ONE), Charsets.UTF_8))
+        assertEquals(listOf(b.fileName.toString() to "lacks the branch BR_RELEASE"), report!!.skipped)
+        assertEquals(listOf("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), report.notes)
+    }
+
+    @Test
     @DisplayName("Partial branch confirmed")
     fun partialBranchConfirmed() {
         val (a, _) = partialRoots("partial")
@@ -431,6 +558,40 @@ class BranchSwitchTest {
     }
 
     private fun switcher() = BranchSwitcher(project.get(), prompts)
+
+    /** What [recording] shelved: shelf name → the shelved files below their root, in order. */
+    private val shelved = LinkedHashMap<String, List<String>>()
+
+    /** A switcher whose shelving records into [shelved] what it writes to the shelf, the files named below [root]. */
+    private fun recording(root: Path): BranchSwitcher {
+        val project = project.get()
+        val shelf = ShelvedSwitch(project) { changes, name ->
+            shelved[name] = changes.map { change ->
+                root.relativize(change.afterRevision!!.file.ioFile.toPath()).toString().replace('\\', '/')
+            }.sorted()
+            ShelveChangesManager.getInstance(project).shelveChanges(changes, name, false)
+        }
+        return BranchSwitcher(project, prompts, shelf)
+    }
+
+    /** The change list manager after it took in the disk state of [root]. */
+    private fun changeListsTaken(root: Path): ChangeListManagerImpl {
+        CvsRunner.refresh(project.get(), root)
+        return ChangeListManagerImpl.getInstanceImpl(project.get()).apply { waitForUpdate() }
+    }
+
+    /** Waits until each file of [root] in [expected] (path below the root → change list name) is in that list. */
+    private fun awaitChangeLists(root: Path, expected: Map<String, String>) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+        var actual: Map<String, String?>
+        while (true) {
+            val lists = changeListsTaken(root)
+            actual = expected.keys.associateWith { lists.getChangeList(BranchFixtures.virtualFile(root.resolve(it)))?.name }
+            if (actual == expected || System.nanoTime() > deadline) break
+            Thread.sleep(100)
+        }
+        assertEquals(expected, actual)
+    }
 
     /** The names of every shelf of the project, active and recycled. */
     private fun shelves(): List<String> =
