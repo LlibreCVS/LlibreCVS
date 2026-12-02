@@ -214,6 +214,8 @@ public class CvsUpdateEnvironment implements UpdateEnvironment {
 
   @Override
   public boolean validateOptions(final Collection<FilePath> roots) {
-    return true;
+    // LibreCVS upstream-patch: a date or tag saved in the Update settings would be re-applied silently; show the
+    // Update options first (Cancel stops the update).
+    return by.devlab.cvs.update.UpdateOptionsGate.getInstance(myProject).allowsUpdate(roots, this);
   }
 }

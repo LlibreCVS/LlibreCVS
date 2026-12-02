@@ -101,6 +101,9 @@ public class UpdateSettingsOnCvsConfiguration implements UpdateSettings{
 
   @Override
   public RevisionOrDate getRevisionOrDate() {
+    // LibreCVS upstream-patch: send the saved date in UTC; without a zone the server read it in its own time zone.
+    RevisionOrDate utc = by.devlab.cvs.update.SavedUpdateDate.utc(myConfiguration.UPDATE_DATE_OR_REVISION_SETTINGS);
+    if (utc != null) return utc;
     return RevisionOrDateImpl.createOn(myConfiguration.UPDATE_DATE_OR_REVISION_SETTINGS);
   }
 
