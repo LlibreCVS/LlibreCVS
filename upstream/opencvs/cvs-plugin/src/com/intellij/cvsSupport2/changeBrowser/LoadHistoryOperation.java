@@ -28,7 +28,8 @@ import com.intellij.openapi.cvsIntegration.CvsResult;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.VcsException;
 import com.intellij.util.Consumer;
-import com.intellij.util.text.SyncDateFormat;
+// LibreCVS upstream-patch: the IDE's SyncDateFormat is deprecated for removal; use the local copy
+import org.netbeans.lib.cvsclient.util.SyncDateFormat;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;

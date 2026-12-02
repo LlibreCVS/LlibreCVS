@@ -21,8 +21,8 @@ import com.intellij.cvsSupport2.cvsoperations.cvsTagOrBranch.TagsProvider;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.openapi.wm.IdeFocusManager;
-import com.intellij.util.text.DateFormatUtil;
-import com.intellij.util.text.SyncDateFormat;
+// LibreCVS upstream-patch: the IDE's SyncDateFormat is deprecated for removal; use the local copy
+import org.netbeans.lib.cvsclient.util.SyncDateFormat;
 import com.michaelbaranov.microba.calendar.DatePicker;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
@@ -31,6 +31,7 @@ import javax.swing.*;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.beans.PropertyVetoException;
+import java.text.DateFormat;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -58,7 +59,8 @@ public class DateOrRevisionOrTagSettings {
   public DateOrRevisionOrTagSettings(TagsProvider tagsProvider, Project project) {
     myTagsProvider = tagsProvider;
     myProject = project;
-    myDatePicker.setDateFormat(DateFormatUtil.getDateTimeFormat().getDelegate());
+    // LibreCVS upstream-patch: the IDE's date-time format accessor returns its SyncDateFormat (deprecated for removal)
+    myDatePicker.setDateFormat(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT));
 
     myUseBranch.addActionListener(new ActionListener() {
       @Override

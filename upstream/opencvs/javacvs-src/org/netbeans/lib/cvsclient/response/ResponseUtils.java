@@ -1,7 +1,8 @@
 // Copyright 2000-2018 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package org.netbeans.lib.cvsclient.response;
 
-import com.intellij.util.text.SyncDateFormat;
+// LibreCVS upstream-patch: the IDE's SyncDateFormat is deprecated for removal; use the local copy
+import org.netbeans.lib.cvsclient.util.SyncDateFormat;
 import org.jetbrains.annotations.NonNls;
 
 import java.text.ParseException;

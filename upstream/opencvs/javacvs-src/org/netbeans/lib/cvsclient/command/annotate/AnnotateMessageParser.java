@@ -12,7 +12,8 @@
  */
 package org.netbeans.lib.cvsclient.command.annotate;
 
-import com.intellij.util.text.SyncDateFormat;
+// LibreCVS upstream-patch: the IDE's SyncDateFormat is deprecated for removal; use the local copy
+import org.netbeans.lib.cvsclient.util.SyncDateFormat;
 import org.jetbrains.annotations.NonNls;
 import org.netbeans.lib.cvsclient.command.AbstractMessageParser;
 import org.netbeans.lib.cvsclient.event.IEventSender;
