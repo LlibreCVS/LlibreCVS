@@ -1,10 +1,15 @@
 package by.devlab.cvs.branches
 
+import com.intellij.cvsSupport2.CvsUtil
+import com.intellij.cvsSupport2.application.CvsEntriesManager
 import com.intellij.cvsSupport2.config.CvsConfiguration
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
+import com.intellij.cvsSupport2.cvsstatuses.CvsStatusProvider
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.diff.impl.patch.ApplyPatchStatus
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.FilePath
@@ -12,6 +17,8 @@ import com.intellij.openapi.vcs.changes.Change
 import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.shelf.ShelveChangesManager
 import com.intellij.openapi.vcs.changes.shelf.ShelvedChangeList
+import org.netbeans.lib.cvsclient.admin.Entry
+import java.io.IOException
 import java.nio.file.Path
 
 private val LOG = logger<ShelvedSwitch>()
@@ -87,7 +94,8 @@ internal class ShelvedSwitch(
      */
     fun shelve(paths: List<Path>, target: SwitchTarget): Shelved {
         val byList = LocalChanges.changes(project, paths)
-            .mapValues { (_, changes) -> changes.filter { it.type == Change.Type.MODIFICATION } }
+            // Only modified files (decision 16); the CVS change provider also lists the directory of a removed file.
+            .mapValues { (_, changes) -> changes.filter { it.type == Change.Type.MODIFICATION && it.afterRevision?.file?.isDirectory == false } }
             .filterValues { it.isNotEmpty() }
         val base = "LibreCVS: before ${target.verb.lowercase()} to ${target.text}"
         val shelves = ArrayList<Shelf>()
@@ -129,7 +137,9 @@ internal class ShelvedSwitch(
     fun restore(handle: Handle): List<String> {
         val manager = ShelveChangesManager.getInstance(project)
         val lists = ChangeListManager.getInstance(project)
-        return handle.shelves.map { shelf ->
+        val files = handle.shelves.flatMap { it.files }.distinct()
+        val before = files.associateWith { it.ioFile.lastModified() }
+        val notes = handle.shelves.map { shelf ->
             val status = try {
                 val target = lists.getChangeList(shelf.listId) ?: lists.defaultChangeList
                 manager.unshelveChangeList(shelf.list, null, null, target, false, true, false, "Shelved", "After switch", true)
@@ -144,5 +154,51 @@ internal class ShelvedSwitch(
                 "Shelved as '${shelf.name}': not every edit could be restored; the rest stays on the shelf"
             }
         }
+        saveDocuments(files)
+        files.filter { it.ioFile.lastModified() != before[it] }.forEach(::markModified)
+        // The unshelve moves its changes into the target list only once the change list sees them; the files became
+        // modified for CVS just now, so they are moved here after the change list took them in (decision 6).
+        val updated = LocalChanges.updated(project, files.mapNotNull { it.parentPath?.ioFile?.toPath() }.distinct())
+        for (shelf in handle.shelves) {
+            val target = updated.getChangeList(shelf.listId) ?: updated.defaultChangeList
+            val changes = shelf.files.mapNotNull { file -> file.virtualFile?.let(updated::getChange) }
+                .filter { updated.getChangeList(it)?.id != target.id }
+            if (changes.isNotEmpty()) updated.moveChangesTo(target, *changes.toTypedArray())
+        }
+        return notes
+    }
+
+    /** Writes the open documents of [files] to disk: the unshelve may have applied an edit to a document only. */
+    private fun saveDocuments(files: List<FilePath>) {
+        ApplicationManager.getApplication().invokeAndWait {
+            val documents = FileDocumentManager.getInstance()
+            for (file in files) {
+                val document = file.virtualFile?.let(documents::getCachedDocument) ?: continue
+                if (documents.isDocumentUnsaved(document)) documents.saveDocument(document)
+            }
+        }
+    }
+
+    /**
+     * Makes CVS see the unshelved [file] as modified (decision 18): the update wrote it a moment ago and CVS takes a
+     * file whose time is within seconds of its `CVS/Entries` time for unchanged, so the entry gets a time that differs
+     * from the file's, as OpenCVS does when it resolves a conflict.
+     */
+    private fun markModified(file: FilePath) {
+        val io = file.ioFile
+        val parent = file.virtualFileParent ?: return
+        val entries = CvsEntriesManager.getInstance()
+        val entry = entries.getEntryFor(parent, io.name) ?: return
+        val recorded = entry.lastModified ?: return
+        if (entry.isAddedFile || entry.isRemoved || entry.isResultOfMerge) return
+        if (!CvsStatusProvider.timeStampsAreEqual(recorded.time, io.lastModified())) return
+        val changed = Entry.createEntryForLine(entry.toString())
+        changed.setConflict(CvsUtil.formatDate(CvsStatusProvider.createDateDiffersTo(io.lastModified())))
+        try {
+            CvsUtil.saveEntryForFile(io, changed)
+        } catch (e: IOException) {
+            LOG.warn("Could not mark $io as modified", e)
+        }
+        entries.clearCachedEntriesFor(parent)
     }
 }

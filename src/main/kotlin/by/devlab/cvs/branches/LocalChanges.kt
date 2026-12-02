@@ -43,8 +43,8 @@ internal object LocalChanges {
             .filterValues { it.isNotEmpty() }
     }
 
-    /** The change list manager after it took in the current disk state of [paths]. */
-    private fun updated(project: Project, paths: List<Path>): ChangeListManager {
+    /** The change list manager after it took in the current disk state of [paths]. Call it off the UI thread. */
+    fun updated(project: Project, paths: List<Path>): ChangeListManager {
         val manager = ChangeListManager.getInstance(project)
         paths.forEach { CvsRunner.refresh(project, it) }
         val updated = CountDownLatch(1)
