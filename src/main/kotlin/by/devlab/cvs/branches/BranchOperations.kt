@@ -5,9 +5,12 @@ import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.ControlFlowException
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -22,8 +25,17 @@ class BranchOperations(private val project: Project) {
     /** Whether a branch operation is running. */
     val isRunning: Boolean get() = running.get()
 
-    /** Marks an operation as running; false when one already runs. */
-    fun tryStart(): Boolean = running.compareAndSet(false, true)
+    /**
+     * Whether the IDE runs a background VCS operation (Update Project…). A branch operation does not count as one: the
+     * IDE does not update the change list during such an operation, and a branch operation reads it (LocalChanges).
+     */
+    val isVcsBusy: Boolean get() = ProjectLevelVcsManager.getInstance(project).isBackgroundVcsOperationRunning
+
+    /**
+     * Marks an operation as running; false when one already runs or the IDE runs a background VCS operation, which
+     * may write the same working copies.
+     */
+    fun tryStart(): Boolean = !isVcsBusy && running.compareAndSet(false, true)
 
     /** Marks the running operation as finished. */
     fun finish() {
@@ -36,8 +48,9 @@ class BranchOperations(private val project: Project) {
      */
     fun queue(title: String, operation: () -> Unit) {
         if (!queueIfIdle(title, operation)) {
+            val reason = if (isRunning) "A CVS branch operation is already running" else "Another VCS operation is running"
             NotificationGroupManager.getInstance().getNotificationGroup("LibreCVS")
-                .createNotification(title, "A CVS branch operation is already running; nothing was changed.", NotificationType.WARNING)
+                .createNotification(title, "$reason; nothing was changed.", NotificationType.WARNING)
                 .notify(project)
         }
     }
@@ -53,6 +66,18 @@ class BranchOperations(private val project: Project) {
                     val activity = CvsOperationActivity.begin(project)
                     try {
                         operation()
+                    } catch (e: Throwable) {
+                        if (e is ControlFlowException) throw e
+                        // An unexpected failure (a bug, an unreadable admin file) is reported, not left to the IDE as
+                        // its own error: the roots handled before it may already be on the target.
+                        LOG.warn("$title failed", e)
+                        NotificationGroupManager.getInstance().getNotificationGroup("LibreCVS")
+                            .createNotification(
+                                "$title failed: ${e.message ?: e.javaClass.simpleName}. " +
+                                    "Roots handled before the failure may already be changed.",
+                                NotificationType.ERROR,
+                            )
+                            .notify(project)
                     } finally {
                         activity.end()
                     }
@@ -69,6 +94,9 @@ class BranchOperations(private val project: Project) {
 
     companion object {
         const val IN_PROGRESS = "CVS branch operation in progress…"
+        const val VCS_IN_PROGRESS = "Another VCS operation in progress…"
+
+        private val LOG = logger<BranchOperations>()
 
         fun getInstance(project: Project): BranchOperations = project.service()
     }

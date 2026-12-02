@@ -15,9 +15,11 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.channels.FileChannel
 import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import kotlin.io.path.createDirectories
 
 /**
@@ -25,7 +27,8 @@ import kotlin.io.path.createDirectories
  * root", "Non-ASCII directory names match in the usual CVS encodings" and "Directory names match regardless of case
  * where the file system ignores case" of capability working-copy-detection,
  * through the CVS root checker that the plugin registers with the platform; requirement "A walk reads each
- * directory's admin files once" through the walk of the plugin's root discovery.
+ * directory's admin files once" through the walk of the plugin's root discovery; requirement "Unreadable entries do not
+ * fail detection" through the tracked-subdirectory listing.
  */
 @TestApplication
 class WorkingCopyRootTest {
@@ -100,6 +103,22 @@ class WorkingCopyRootTest {
         val src = FakeWorkingCopy.track(top, FakeWorkingCopy.write(top.resolve("src").createDirectories(), repository, "module/src"))
 
         assertFalse(isRoot(src))
+    }
+
+    @Test
+    @DisplayName("Unreadable Entries does not fail the check")
+    fun unreadableEntriesDoesNotFailTheCheck() {
+        val top = topWorkingCopy()
+        FakeWorkingCopy.track(top, FakeWorkingCopy.write(top.resolve("src").createDirectories(), repository, "module/src"))
+        val entries = top.resolve("CVS/Entries")
+
+        FileChannel.open(entries, StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use {
+                // The lock makes reads fail only where locks are mandatory (Windows).
+                assumeTrue(runCatching { Files.readAllBytes(entries) }.isFailure, "a locked file stays readable here")
+                assertEquals(emptyList<Path>(), TrackedDirectories.of(top))
+            }
+        }
     }
 
     @Test

@@ -8,6 +8,7 @@ import by.devlab.cvs.branches.BranchFixtures.workingCopy
 import by.devlab.cvs.branches.BranchPopupModel.Item
 import by.devlab.cvs.branches.BranchPopupModel.Submenu
 import by.devlab.vcs.FakeWorkingCopy
+import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.junit5.fixture.tempPathFixture
@@ -256,6 +257,35 @@ class BranchPopupTest {
         assertTrue(switchOf(after.entries, "BR_RELEASE").enabled)
         assertTrue(mergeOf(after.entries, "BR_RELEASE").enabled)
         assertTrue(deleteOf(after.entries, "BR_RELEASE").enabled)
+    }
+
+    // The popup part of the scenario; the refused switch is in BranchOperationsTest.
+    @Test
+    @DisplayName("Branch operation refused during an IDE update")
+    fun branchOperationRefusedDuringAnIdeUpdate() {
+        val a = workingCopy(temp.get(), "module-a")
+        val b = workingCopy(temp.get(), "module-b")
+        mapToCvs(project.get(), a, b)
+        refreshed(project.get())
+        lists(a to listOf("BR_RELEASE", "BR_FIX"), b to listOf("BR_RELEASE"))
+        val vcs = ProjectLevelVcsManager.getInstance(project.get())
+        vcs.startBackgroundVcsOperation()
+        try {
+            val model = BranchPopupModel.build(project.get(), opening = true)
+            println(model.render())
+
+            val first = items(model.entries).first()
+            assertEquals(BranchOperations.VCS_IN_PROGRESS, first.text)
+            assertFalse(first.enabled)
+            val actions = allItems(model.entries)
+            assertTrue(actions.single { it.choice is BranchChoice.Refresh }.enabled, "Refresh Branch List stays enabled")
+            for (entry in actions.filter { it.choice != null && it.choice !is BranchChoice.Refresh }) {
+                assertFalse(entry.enabled, "${entry.text} must be disabled during an IDE VCS operation")
+            }
+        } finally {
+            vcs.stopBackgroundVcsOperation()
+        }
+        assertTrue(switchOf(BranchPopupModel.build(project.get(), opening = true).entries, "BR_RELEASE").enabled)
     }
 
     @Test

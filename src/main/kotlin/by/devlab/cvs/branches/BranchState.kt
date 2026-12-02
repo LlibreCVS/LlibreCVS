@@ -320,8 +320,15 @@ internal object TrackedDirectories {
 
     private fun lines(bytes: ByteArray, charset: Charset): List<String> = String(bytes, charset).split(Regex("\r?\n"))
 
-    private fun bytes(file: Path): ByteArray =
-        if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) Files.readAllBytes(file) else ByteArray(0)
+    /** [file]'s bytes; none when it is missing or cannot be read (another process may hold it while rewriting it). */
+    private fun bytes(file: Path): ByteArray {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return ByteArray(0)
+        return try {
+            Files.readAllBytes(file)
+        } catch (_: IOException) {
+            ByteArray(0)
+        }
+    }
 
     private fun adminFileCharsets(): Set<Charset> {
         val charsets = LinkedHashSet<Charset>()

@@ -98,14 +98,17 @@ class BranchPopupModel(val entries: List<Entry>, val loading: List<Path>) {
             if (toLoad.isNotEmpty()) service.load(toLoad)
             val loading = roots.map { it.path }.filter { service.isLoading(it) }
             val lists = roots.associate { it.path to service.list(it.path) }
-            // While a branch operation runs, only Refresh Branch List can be chosen (design decision 21).
-            val busy = BranchOperations.getInstance(project).isRunning
+            // While a branch operation or another background VCS operation of the IDE runs, only Refresh Branch List can be
+            // chosen (design decision 21).
+            val operations = BranchOperations.getInstance(project)
+            val branchRunning = operations.isRunning
+            val busy = branchRunning || operations.isVcsBusy
             // The unfinished merges are re-checked for rolled-back files once the change list is current (cvs-branch-merge
             // decision 9), in the background: building the popup only reads them.
             val merges = MergeService.getInstance(project).apply { refreshLater() }
 
             val entries = ArrayList<Entry>()
-            if (busy) entries += Item(BranchOperations.IN_PROGRESS, null, enabled = false)
+            if (busy) entries += Item(if (branchRunning) BranchOperations.IN_PROGRESS else BranchOperations.VCS_IN_PROGRESS, null, enabled = false)
             if (roots.size == 1) {
                 val root = roots.single()
                 entries += mergeEntries(merges, root.path, busy)
