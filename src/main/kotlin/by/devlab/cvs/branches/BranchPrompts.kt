@@ -20,11 +20,12 @@ import javax.swing.JComponent
 interface BranchPrompts {
 
     /**
-     * Whether to switch to [target] although the roots in [changes] (root name → number of changed files) have
-     * uncommitted changes, which CVS carries over and may merge with conflicts (design decision 8). [verb] (`Switch`,
-     * or `Update` for a date) words the question's title and its button.
+     * What to do about the uncommitted changes of the roots in [changes] (root name → number of changed files) before a
+     * switch to [target] (design decision 8): carry them over, which CVS may merge with conflicts, shelve them for the
+     * switch (shelve-and-switch decision 3), or cancel. [verb] (`Switch`, or `Update` for a date) words the question's
+     * title and its first button.
      */
-    fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): Boolean
+    fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): SwitchChoice
 
     /**
      * Whether to merge [source] although the roots in [changes] (root name → number of changed files) have uncommitted
@@ -63,6 +64,12 @@ interface BranchPrompts {
 
 /** The answer to a new branch name that some roots already have (design decision 10). */
 enum class ExistingBranchChoice { USE, RECREATE, CANCEL }
+
+/**
+ * The answer to uncommitted changes before a switch (shelve-and-switch decision 3): carry them over, shelve them around
+ * the switch, or cancel.
+ */
+enum class SwitchChoice { SWITCH, SHELVE_AND_SWITCH, CANCEL }
 
 /** The answer to a branch that covers only part of some roots (design decision 20). */
 enum class PartialBranchChoice { SWITCH, SKIP, CANCEL }
@@ -128,16 +135,22 @@ private class NewBranchDialog(project: Project, roots: List<String>) : DialogWra
 /** The dialogs of [BranchPrompts]. */
 private object DialogPrompts : BranchPrompts {
 
-    override fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): Boolean = onUiThread {
+    override fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): SwitchChoice = onUiThread {
         val roots = changes.entries.joinToString("\n") { (root, count) -> "$root: $count changed ${if (count == 1) "file" else "files"}" }
-        Messages.showOkCancelDialog(
+        val answer = Messages.showDialog(
             project,
             "These roots have uncommitted changes:\n$roots\n\nCVS carries them over to $target and may merge them with conflicts.",
             "$verb to $target",
-            verb,
-            Messages.getCancelButton(),
+            arrayOf(verb, "Shelve and $verb", Messages.getCancelButton()),
+            // The first answer stays the default: Enter carries the changes over as before (shelve-and-switch decision 8).
+            0,
             Messages.getWarningIcon(),
-        ) == Messages.OK
+        )
+        when (answer) {
+            0 -> SwitchChoice.SWITCH
+            1 -> SwitchChoice.SHELVE_AND_SWITCH
+            else -> SwitchChoice.CANCEL
+        }
     }
 
     override fun confirmMerge(project: Project, source: String, changes: Map<String, Int>): Boolean = onUiThread {

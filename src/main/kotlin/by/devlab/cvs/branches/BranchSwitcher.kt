@@ -121,7 +121,8 @@ class BranchSwitcher(private val project: Project, private val prompts: BranchPr
         val steps = if (target is SwitchTarget.Branch) confirmPartial(target.name, planned) ?: return null else planned
         // Uncommitted changes are confirmed before anything changes (design decision 8); without any, nothing is asked.
         val changes = uncommittedChanges(steps.filter { it.skip == null })
-        if (changes.isNotEmpty() && !prompts.confirmSwitch(project, target.verb, target.text, changes)) return null
+        val choice = if (changes.isEmpty()) SwitchChoice.SWITCH else prompts.confirmSwitch(project, target.verb, target.text, changes)
+        if (choice == SwitchChoice.CANCEL) return null
         val switched = ArrayList<String>()
         val conflicts = ArrayList<String>()
         val failed = ArrayList<Pair<String, String>>()
