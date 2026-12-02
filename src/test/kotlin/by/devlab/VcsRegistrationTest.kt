@@ -2,6 +2,7 @@ package by.devlab
 
 import by.devlab.vcs.FakeWorkingCopy
 import com.intellij.ide.plugins.PluginManagerCore
+import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.ide.plugins.IdeaPluginDescriptor
 import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
@@ -69,6 +70,13 @@ class VcsRegistrationTest {
         assertTrue(description.contains("OpenCVS"), description)
         assertTrue(description.contains("<th>Area</th><th>OpenCVS</th><th>LibreCVS</th>"), description)
         assertTrue(description.contains("<td>Updating to a committed changeset</td>"), description)
+    }
+
+    @Test
+    @DisplayName("Tests run on IntelliJ IDEA 2026.3")
+    fun testsRunOnIntelliJIdea20263() {
+        // IntelliJ IDEA 2026.3.0.1, the build the owner works in (support-intellij-2026-3 design decision 5).
+        assertEquals("263.7307.353", ApplicationInfo.getInstance().build.asStringWithoutProductCode())
     }
 
     @Test
