@@ -192,18 +192,18 @@ internal class ShelvedSwitch(
     }
 
     /**
-     * Makes CVS see the unshelved [file] as modified (decision 18): the update wrote it a moment ago and CVS takes a
-     * file whose time is within seconds of its `CVS/Entries` time for unchanged, so the entry gets a time that differs
-     * from the file's, as OpenCVS does when it resolves a conflict.
+     * Makes CVS see the [file] the unshelve wrote as modified (decision 18): the update wrote it a moment ago and CVS
+     * takes a file whose time is within seconds of its `CVS/Entries` time for unchanged, so the entry gets a time that
+     * differs from the file's, as OpenCVS does when it resolves a conflict.
      */
     private fun markModified(file: FilePath) {
         val io = file.ioFile
         val parent = file.virtualFileParent ?: return
         val entries = CvsEntriesManager.getInstance()
+        // Read from disk: the cached entry may still be the one from before the update.
+        entries.clearCachedEntriesFor(parent)
         val entry = entries.getEntryFor(parent, io.name) ?: return
-        val recorded = entry.lastModified ?: return
         if (entry.isAddedFile || entry.isRemoved || entry.isResultOfMerge) return
-        if (!CvsStatusProvider.timeStampsAreEqual(recorded.time, io.lastModified())) return
         val changed = Entry.createEntryForLine(entry.toString())
         changed.setConflict(CvsUtil.formatDate(CvsStatusProvider.createDateDiffersTo(io.lastModified())))
         try {
