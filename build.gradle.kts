@@ -43,7 +43,7 @@ dependencies {
 
     intellijPlatform {
         // IntelliJ IDEA downloaded by version, so the build does not depend on the installed IDE.
-        intellijIdea("2026.2.3")
+        intellijIdea("2026.3.0.1")
         // Where AppLocker blocks executables under ~/.gradle, the IDE-running tasks (test, runIde, verifyPlugin)
         // use a JetBrains Runtime from an allowed folder instead of the one bundled with the downloaded IDE.
         providers.gradleProperty("librecvs.jbr").orNull?.let { jetbrainsRuntimeLocal(it) }
@@ -51,13 +51,17 @@ dependencies {
         // TestProjectManager, which test-framework-junit5 does not bring.
         testFramework(TestFrameworkType.Platform)
         testFramework(TestFrameworkType.JUnit5)
-        // Declared as OpenCVS's own build does; vcs.impl also brings VcsRootErrorsFinder to the tests.
-        bundledModule("intellij.platform.vcs.impl")
-        bundledModule("intellij.platform.vcs.impl.lang")
+        // From build 263 the VCS API is the bundled plugin com.intellij.platform.vcs (its content modules, among them
+        // vcs.impl with VcsRootErrorsFinder, come with it); VcsException and VcsKey stay in the core module vcs.core.
+        bundledPlugin("com.intellij.platform.vcs")
+        bundledModule("intellij.platform.vcs.core")
+        bundledModule("intellij.platform.vcs.shared")
+        bundledModule("intellij.platform.vcs.impl.shared")
         bundledLibrary("lib/intellij.libraries.microba.jar")
     }
 
-    testImplementation(platform("org.junit:junit-bom:5.14.4"))
+    // JUnit 6: the 2026.3 test framework calls ExtensionContext.Store.computeIfAbsent, which JUnit 5 lacks.
+    testImplementation(platform("org.junit:junit-bom:6.0.0"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     // Gradle 9 no longer provides the launcher.
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
