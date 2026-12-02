@@ -22,6 +22,7 @@ import com.intellij.openapi.vcs.VcsMappingListener;
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.messages.MessageBusConnection;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.TestOnly;
@@ -33,6 +34,8 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 /**
  * 后台完整发现，再在 EDT 以公开映射 API 一次发布；不再使用 AbstractVcs 内部转换器。
@@ -53,11 +56,24 @@ public final class CvsRootDiscovery {
   private long myGeneration;
   private Input myCompleted;
   private Input mySuppressed;
+  // LibreCVS upstream-patch: the failed walks of the current input and the delayed retry pending for it.
+  private Input myRetryInput;
+  private int myFailures;
+  private boolean myRetryDelayed;
+  private long myRetryToken;
   private List<Path> myPublishedRoots = List.of();
   private List<Path> myNewRoots = List.of();
   private MessageBusConnection myConnection;
   private Disposable myActivation;
   private volatile TestListener myTestListener = new TestListener() { };
+  private volatile RetryScheduler myRetryScheduler =
+    (task, delayMillis) -> AppExecutorUtil.getAppScheduledExecutorService().schedule(task, delayMillis, TimeUnit.MILLISECONDS);
+  private volatile Predicate<Path> myUnreadable = path -> false;
+
+  /** LibreCVS upstream-patch: runs a retry of a failed discovery after a delay (design decision 12). */
+  public interface RetryScheduler {
+    void schedule(@NotNull Runnable task, long delayMillis);
+  }
 
   /** LibreCVS upstream-patch: what a discovery did, for tests (design decision 18). */
   @TestOnly
@@ -76,6 +92,23 @@ public final class CvsRootDiscovery {
 
     /** A discovery starts its background run. */
     default void started() { }
+
+    /** A discovery run ended: it completed, failed or was canceled. */
+    default void ended() { }
+  }
+
+  @TestOnly
+  public void setRetrySchedulerForTests(@NotNull RetryScheduler scheduler, @NotNull Disposable parent) {
+    RetryScheduler previous = myRetryScheduler;
+    myRetryScheduler = scheduler;
+    Disposer.register(parent, () -> myRetryScheduler = previous);
+  }
+
+  /** Makes the walks treat the directories `unreadable` accepts as unreadable (design decision 18). */
+  @TestOnly
+  public void setUnreadableForTests(@NotNull Predicate<Path> unreadable, @NotNull Disposable parent) {
+    myUnreadable = unreadable;
+    Disposer.register(parent, () -> myUnreadable = path -> false);
   }
 
   public CvsRootDiscovery(@NotNull Project project, @NotNull CvsVcs2 vcs) {
@@ -95,6 +128,7 @@ public final class CvsRootDiscovery {
       myInitialized = false;
       myCompleted = null;
       mySuppressed = null;
+      resetRetries(null);
       CvsRootDiscoveryState.Result stored = state().getResult();
       myPublishedRoots = stored == null ? List.of() : stored.roots.stream().map(CvsRootScanPlanner::normalize).toList();
       myNewRoots = List.of();
@@ -127,6 +161,7 @@ public final class CvsRootDiscovery {
   public void deactivate() {
     ApplicationManager.getApplication().invokeLater(() -> {
       myActive = false;
+      resetRetries(null);
       myWaitingForIdle = false;
       if (myActivation != null) {
         Disposer.dispose(myActivation);
@@ -156,6 +191,8 @@ public final class CvsRootDiscovery {
       return;
     }
     if (input.equals(mySuppressed)) return;
+    if (!input.equals(myRetryInput)) resetRetries(input);
+    if (myRetryDelayed) return;
     if (input.containers().isEmpty()) return;
     if (CvsOperationActivity.getInstance(myProject).isBusy()) {
       myWaitingForIdle = true;
@@ -171,6 +208,8 @@ public final class CvsRootDiscovery {
     myScanScheduled = true;
     myTestListener.started();
     final long generation = myGeneration;
+    final CvsOperationActivity activity = CvsOperationActivity.getInstance(myProject);
+    final long commandsBefore = activity.startedCount();
     ProgressManager.getInstance().run(new Task.Backgroundable(
       myProject, CvsBundle.message("progress.title.discovering.cvs.roots"), true) {
       private FindAllRootsHelper.ScanResult myResult;
@@ -209,10 +248,10 @@ public final class CvsRootDiscovery {
           }, path -> {
             VcsDirectoryMapping owner = CvsRootMappings.owner(retained, path);
             return owner != null && "CVS".equals(owner.getVcs());
-          });
+          }, myUnreadable);
           myTestListener.walked(List.copyOf(scanContainers), myResult.getScannedDirectories());
           // 不把读不到的子树当作空目录并发布不完整映射。
-          if (myResult.getErrors() != 0) throw new IllegalStateException("Incomplete CVS root scan: " + myResult.getErrors());
+          if (myResult.getErrors() != 0) throw new IncompleteScanException(myResult.getErrors(), myResult.getFailedPaths());
           found = myResult.getRoots();
           myExpanded = CvsRootMappings.expand(retained, scanContainers, found);
         }
@@ -254,6 +293,7 @@ public final class CvsRootDiscovery {
           }
           myCompleted = new Input(expanded, mappingPaths(expanded));
           mySuppressed = null;
+          myFailures = 0;
           List<Path> fresh = new ArrayList<>(myRoots);
           fresh.removeAll(myPublishedRoots);
           myPublishedRoots = myRoots;
@@ -278,8 +318,15 @@ public final class CvsRootDiscovery {
 
       @Override
       public void onThrowable(@NotNull Throwable error) {
-        LOG.warn("CVS root discovery failed; mappings unchanged", error);
-        failed();
+        try {
+          if (isCurrent(generation) && input.equals(currentInput()) && input.equals(myRetryInput)) {
+            retryOrGiveUp(input, generation, error, activity.startedCount() != commandsBefore || activity.isBusy());
+          }
+          else {
+            LOG.info("CVS root discovery failed for mappings that have changed since", error);
+          }
+        }
+        finally { finished(); }
       }
 
       private void failed() {
@@ -289,10 +336,63 @@ public final class CvsRootDiscovery {
 
       private void finished() {
         myScanScheduled = false;
+        myTestListener.ended();
         // 用户在扫描中改映射时，旧结果作废，自动处理最新配置。取消同一输入不自动重试。
         if (myActive && (!isCurrent(generation) || !input.equals(currentInput()))) requestScan();
       }
     });
+  }
+
+  /** LibreCVS upstream-patch: forgets the failed walks and drops a pending delayed retry; they now count for `input`. */
+  private void resetRetries(Input input) {
+    myRetryInput = input;
+    myFailures = 0;
+    myRetryDelayed = false;
+    ++myRetryToken;
+  }
+
+  /**
+   * LibreCVS upstream-patch: after a failed walk of `input`, retries it when no CVS command runs (when one ran during
+   * the walk) or after the policy's delay, or gives up with a warning naming the paths it could not read; a given-up
+   * input is not walked again until the mappings or content roots change or the project is reopened (decision 12).
+   */
+  private void retryOrGiveUp(@NotNull Input input, long generation, @NotNull Throwable error, boolean duringCommand) {
+    myFailures++;
+    CvsRootRetryPolicy.Decision decision = CvsRootRetryPolicy.afterFailure(myFailures, duringCommand);
+    List<Path> failedPaths = error instanceof IncompleteScanException incomplete ? incomplete.myFailedPaths : List.of();
+    switch (decision.kind()) {
+      case GIVE_UP -> {
+        mySuppressed = input;
+        LOG.warn("CVS root discovery failed " + myFailures + " times; mappings unchanged until they or the content roots " +
+                 "change or the project is reopened. Unreadable paths: " + failedPaths + "; last error: " + error);
+      }
+      case WHEN_IDLE -> {
+        LOG.info("CVS root discovery failed while a CVS command ran; retrying when no command runs", error);
+        if (CvsOperationActivity.getInstance(myProject).isBusy()) myWaitingForIdle = true;
+        else requestScan();
+      }
+      case AFTER_DELAY -> {
+        LOG.info("CVS root discovery failed; retrying in " + decision.delayMillis() / 1000 + " s", error);
+        myRetryDelayed = true;
+        long token = myRetryToken;
+        myRetryScheduler.schedule(() -> ApplicationManager.getApplication().invokeLater(() -> {
+          // A timer that fires after deactivation or a change of the mappings or content roots is dropped.
+          if (token != myRetryToken || !isCurrent(generation) || !input.equals(currentInput())) return;
+          myRetryDelayed = false;
+          scanIfNeeded();
+        }), decision.delayMillis());
+      }
+    }
+  }
+
+  /** LibreCVS upstream-patch: a walk that could not read part of the tree; nothing of it is published. */
+  private static final class IncompleteScanException extends IllegalStateException {
+    private final List<Path> myFailedPaths;
+
+    IncompleteScanException(int errors, @NotNull List<Path> failedPaths) {
+      super("Incomplete CVS root scan: " + errors + " unreadable, first " + failedPaths);
+      myFailedPaths = failedPaths;
+    }
   }
 
   /** LibreCVS upstream-patch: what a discovery depends on: the mappings and the walk containers they give. */

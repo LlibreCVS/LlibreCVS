@@ -56,6 +56,8 @@ import static com.intellij.util.containers.ContainerUtil.map;
 public class FindAllRootsHelper {
   private FindAllRootsHelper() { }
 
+  private static final int MAX_FAILED_PATHS = 20;
+
   public interface ScanProgress {
     void checkCanceled();
 
@@ -66,11 +68,13 @@ public class FindAllRootsHelper {
     private final List<Path> myRoots;
     private final int myScannedDirectories;
     private final int myErrors;
+    private final List<Path> myFailedPaths;
 
-    private ScanResult(@NotNull List<Path> roots, int scannedDirectories, int errors) {
+    private ScanResult(@NotNull List<Path> roots, int scannedDirectories, int errors, @NotNull List<Path> failedPaths) {
       myRoots = List.copyOf(roots);
       myScannedDirectories = scannedDirectories;
       myErrors = errors;
+      myFailedPaths = List.copyOf(failedPaths);
     }
 
     public @NotNull List<Path> getRoots() {
@@ -79,6 +83,11 @@ public class FindAllRootsHelper {
 
     public int getScannedDirectories() {
       return myScannedDirectories;
+    }
+
+    /** LibreCVS upstream-patch: the first directories the walk could not read, at most 20 (design decision 13). */
+    public @NotNull List<Path> getFailedPaths() {
+      return myFailedPaths;
     }
 
     public int getErrors() {
@@ -111,6 +120,17 @@ public class FindAllRootsHelper {
   public static @NotNull ScanResult findVersionedPathsUnder(@NotNull Collection<? extends Path> containers,
                                                             @NotNull ScanProgress progress,
                                                             @NotNull Predicate<Path> shouldVisit) {
+    return findVersionedPathsUnder(containers, progress, shouldVisit, path -> false);
+  }
+
+  /**
+   * LibreCVS upstream-patch: as above; a directory that `unreadable` accepts counts as one whose listing failed (a test
+   * seam, design decision 18).
+   */
+  public static @NotNull ScanResult findVersionedPathsUnder(@NotNull Collection<? extends Path> containers,
+                                                            @NotNull ScanProgress progress,
+                                                            @NotNull Predicate<Path> shouldVisit,
+                                                            @NotNull Predicate<Path> unreadable) {
     final Deque<Path> pending = new ArrayDeque<>();
     final Set<Path> containerPaths = new HashSet<>();
     for (Path container : containers) {
@@ -128,6 +148,7 @@ public class FindAllRootsHelper {
     final AdminCache cache = new AdminCache();
     int scannedDirectories = 0;
     int errors = 0;
+    final List<Path> failed = new ArrayList<>();
 
     while (!pending.isEmpty()) {
       progress.checkCanceled();
@@ -145,6 +166,7 @@ public class FindAllRootsHelper {
         }
         catch (IOException | SecurityException e) {
           errors++;
+          if (failed.size() < MAX_FAILED_PATHS) failed.add(directory);
         }
       }
       finally {
@@ -152,7 +174,7 @@ public class FindAllRootsHelper {
       }
 
       final List<Path> children = new ArrayList<>();
-      try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
+      try (DirectoryStream<Path> stream = newDirectoryStream(directory, unreadable)) {
         for (Path child : stream) {
           progress.checkCanceled();
           if (CvsUtil.CVS.equals(child.getFileName().toString())) continue;
@@ -163,6 +185,7 @@ public class FindAllRootsHelper {
       }
       catch (IOException | SecurityException e) {
         errors++;
+        if (failed.size() < MAX_FAILED_PATHS && !failed.contains(directory)) failed.add(directory);
         continue;
       }
       children.sort(Comparator.comparing(Path::toString));
@@ -171,7 +194,13 @@ public class FindAllRootsHelper {
     }
 
     found.sort(Comparator.comparing(Path::toString));
-    return new ScanResult(found, scannedDirectories, errors);
+    return new ScanResult(found, scannedDirectories, errors, failed);
+  }
+
+  private static DirectoryStream<Path> newDirectoryStream(@NotNull Path directory, @NotNull Predicate<Path> unreadable)
+    throws IOException {
+    if (unreadable.test(directory)) throw new IOException("Cannot read " + directory);
+    return Files.newDirectoryStream(directory);
   }
 
   public static boolean isAtOrUnderAnyRoot(@NotNull Path candidate, @NotNull Collection<? extends Path> roots) {

@@ -37,8 +37,7 @@ import kotlin.io.path.createDirectories
 /**
  * Requirements "Discovery reuses its last result at start", "Mapping changes are handled within their subtree",
  * "Discovery marks only new roots dirty" and "Failed discovery is retried a bounded number of times" of capability
- * working-copy-detection, through the plugin's own CVS root
- * discovery as CVS activation runs it in a test project.
+ * working-copy-detection, through the plugin's own CVS root discovery as CVS activation runs it in a test project.
  *
  * Layout: the project directory is the content root of the project's only module; working copies are fake (admin
  * files only, [FakeWorkingCopy]). "At project start" is a deactivation and activation of the CVS VCS, which is what
