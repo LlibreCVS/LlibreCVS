@@ -3,7 +3,12 @@ package by.devlab.vcs
 import com.intellij.cvsSupport2.CvsVcs2
 import com.intellij.cvsSupport2.cvsoperations.common.CvsRootDiscovery
 import com.intellij.cvsSupport2.cvsoperations.common.CvsRootDiscoveryState
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsDirectoryMapping
@@ -36,6 +41,7 @@ import kotlin.io.path.createDirectories
 class RootDiscoveryTest {
 
     private val projectPath = tempPathFixture()
+    private val otherPath = tempPathFixture()
     private val project = projectFixture(projectPath, openAfterCreation = true)
     private val module = project.moduleFixture(projectPath, addPathToSourceRoot = true)
     private val disposable = Disposer.newDisposable()
@@ -159,6 +165,103 @@ class RootDiscoveryTest {
         assertEquals(setOf(first, second), publishedRoots())
     }
 
+    @Test
+    @DisplayName("Added tracked subdirectory mapping is collapsed without a walk")
+    fun addedTrackedSubdirectoryMappingIsCollapsedWithoutAWalk() {
+        val top = workingCopy(projectDir().resolve("top"))
+        val agreement = trackedSubdirectory(top, "agreement")
+        startWith(cvsMapping(top))
+
+        change(cvsMapping(top) + cvsMapping(agreement))
+
+        assertEquals(emptyList<List<Path>>(), events.walks)
+        assertEquals(setOf(top.toString()), mappingDirectories(currentMappings()))
+        assertEquals(setOf(top), publishedRoots())
+    }
+
+    @Test
+    @DisplayName("Added checkout mapping walks only its directory")
+    fun addedCheckoutMappingWalksOnlyItsDirectory() {
+        val top = workingCopy(projectDir().resolve("top"))
+        val extra = workingCopy(projectDir().resolve("extra"))
+        val nested = FakeWorkingCopy.track(extra, workingCopy(extra.resolve("lib"), otherRepository))
+        startWith(cvsMapping(top))
+
+        change(cvsMapping(top) + cvsMapping(extra))
+
+        assertEquals(listOf(listOf(extra)), events.walks)
+        assertEquals(setOf(top, extra, nested), publishedRoots())
+    }
+
+    @Test
+    @DisplayName("Removed mapping needs no walk")
+    fun removedMappingNeedsNoWalk() {
+        val first = workingCopy(projectDir().resolve("first"))
+        val second = workingCopy(projectDir().resolve("second"))
+        startWith(cvsMapping(first) + cvsMapping(second))
+
+        change(cvsMapping(first))
+
+        assertEquals(emptyList<List<Path>>(), events.walks)
+        assertEquals(setOf(first), publishedRoots())
+    }
+
+    @Test
+    @DisplayName("New content root is walked alone")
+    fun newContentRootIsWalkedAlone() {
+        workingCopy(projectDir().resolve("first"))
+        val otherRoot = real(otherPath.get())
+        val other = workingCopy(otherRoot.resolve("wc"))
+        startWith(defaultMapping())
+
+        addModule(otherRoot)
+        awaitCompletion()
+
+        assertEquals(listOf(listOf(otherRoot)), events.walks)
+        assertEquals(true, other in publishedRoots(), "${publishedRoots()}")
+    }
+
+    @Test
+    @DisplayName("Walk marks only newly published roots dirty")
+    fun walkMarksOnlyNewlyPublishedRootsDirty() {
+        val top = workingCopy(projectDir().resolve("top"))
+        val extra = workingCopy(projectDir().resolve("extra"))
+        startWith(cvsMapping(top))
+
+        change(cvsMapping(top) + cvsMapping(extra))
+
+        assertEquals(listOf(listOf(extra)), events.walks)
+        assertEquals(setOf(extra), events.dirty.toSet())
+    }
+
+    // Review focus: mappings that change while a walk runs drop its result; the new mappings are planned against the
+    // stored result, not against the dropped one.
+    @Test
+    @DisplayName("Mappings changed during a walk are planned against the stored result")
+    fun mappingsChangedDuringAWalkArePlannedAgainstTheStoredResult() {
+        val top = workingCopy(projectDir().resolve("top"))
+        val extra = workingCopy(projectDir().resolve("extra"))
+        val more = workingCopy(projectDir().resolve("more"))
+        startWith(cvsMapping(top))
+        var changed = false
+        events.onVisit = { _ ->
+            if (!changed) {
+                changed = true
+                val latest = cvsMapping(top) + cvsMapping(extra) + cvsMapping(more)
+                val application = ApplicationManager.getApplication()
+                if (application.isDispatchThread) ProjectLevelVcsManager.getInstance(project()).directoryMappings = latest
+                else application.invokeAndWait({ ProjectLevelVcsManager.getInstance(project()).directoryMappings = latest },
+                                               ModalityState.any())
+            }
+        }
+
+        change(cvsMapping(top) + cvsMapping(extra))
+
+        assertEquals(listOf(listOf(extra), listOf(extra, more)), events.walks)
+        assertEquals(setOf(top, extra, more), publishedRoots())
+        assertEquals(setOf(top, extra, more), checkNotNull(storedResult()).roots.map(::real).toSet())
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
 
     /** Collects what the discovery reports through its test listener. */
@@ -166,6 +269,11 @@ class RootDiscoveryTest {
         val walks: MutableList<List<Path>> = Collections.synchronizedList(ArrayList())
         val dirty: MutableList<Path> = Collections.synchronizedList(ArrayList())
         val completions: MutableList<List<Path>> = Collections.synchronizedList(ArrayList())
+        @Volatile var onVisit: (Path) -> Unit = {}
+
+        override fun visiting(directory: Path) {
+            onVisit(directory)
+        }
 
         override fun walked(containers: List<Path>, directories: Int) {
             walks.add(containers.map(::real))
@@ -215,6 +323,29 @@ class RootDiscoveryTest {
 
     private fun currentMappings(): List<VcsDirectoryMapping> =
         ProjectLevelVcsManager.getInstance(project()).directoryMappings.toList()
+
+    /** Replaces the mappings with [mappings] and waits for the discovery they start to complete. */
+    private fun change(mappings: List<VcsDirectoryMapping>) {
+        setMappings(mappings)
+        awaitCompletion()
+    }
+
+    /** Adds a module whose only content root is [contentRoot]. */
+    private fun addModule(contentRoot: Path) {
+        runInEdtAndWait {
+            val module = WriteAction.computeAndWait<com.intellij.openapi.module.Module, Throwable> {
+                ModuleManager.getInstance(project()).newModule(contentRoot.resolve("other.iml"), "JAVA_MODULE")
+            }
+            ModuleRootModificationUtil.addContentRoot(module, vfsPath(contentRoot))
+        }
+    }
+
+    /** `<parent>/<name>`, a working-copy directory listed in [parent]'s entries whose repository continues its own. */
+    private fun trackedSubdirectory(parent: Path, name: String): Path {
+        val parentRepository = Files.readString(parent.resolve("CVS/Repository")).trim().trimEnd('/')
+        val child = FakeWorkingCopy.write(parent.resolve(name).createDirectories(), repository, "$parentRepository/$name")
+        return real(FakeWorkingCopy.track(parent, child))
+    }
 
     private fun setMappings(mappings: List<VcsDirectoryMapping>) {
         runInEdtAndWait { ProjectLevelVcsManager.getInstance(project()).directoryMappings = mappings }
