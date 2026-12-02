@@ -25,6 +25,9 @@ class DiscoveryProbe(private val project: () -> Project, private val parent: Dis
     /** For each discovery started, whether a CVS command of the project was running at that moment. */
     val starts: MutableList<Boolean> = Collections.synchronizedList(ArrayList())
 
+    /** One entry for each discovery run that ended, whether it completed, failed or was canceled. */
+    val ends: MutableList<Unit> = Collections.synchronizedList(ArrayList())
+
     /** Called on each directory a walk is about to read. */
     @Volatile var onVisit: (Path) -> Unit = {}
 
@@ -42,6 +45,10 @@ class DiscoveryProbe(private val project: () -> Project, private val parent: Dis
         dirty.addAll(roots.map(::real))
     }
 
+    override fun ended() {
+        ends.add(Unit)
+    }
+
     override fun completed(roots: List<Path>) {
         completions.add(roots.map(::real))
     }
@@ -51,6 +58,7 @@ class DiscoveryProbe(private val project: () -> Project, private val parent: Dis
         dirty.clear()
         completions.clear()
         starts.clear()
+        ends.clear()
     }
 
     fun discovery(): CvsRootDiscovery = CvsVcs2.getInstance(project()).rootDiscoveryForTests
@@ -104,12 +112,17 @@ class DiscoveryProbe(private val project: () -> Project, private val parent: Dis
 
     /** Waits until a discovery has completed, then lets the mapping events of its publication arrive. */
     fun awaitCompletion() {
+        awaitUntil("a CVS root discovery to complete") { completions.isNotEmpty() }
+        repeat(5) { pump() }
+    }
+
+    /** Runs UI events until [condition] holds; fails after 30 s waiting for [what]. */
+    fun awaitUntil(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 30_000
-        while (completions.isEmpty()) {
-            check(System.currentTimeMillis() < deadline) { "no CVS root discovery completed within 30 s" }
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "waited 30 s for $what" }
             pump()
         }
-        repeat(5) { pump() }
     }
 
     /** Runs the pending UI events, then waits briefly. */

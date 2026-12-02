@@ -4,11 +4,14 @@ import by.devlab.vcs.DiscoveryProbe.Companion.cvsMapping
 import by.devlab.vcs.DiscoveryProbe.Companion.defaultMapping
 import by.devlab.vcs.DiscoveryProbe.Companion.real
 import by.devlab.vcs.DiscoveryProbe.Companion.vfsPath
+import com.intellij.cvsSupport2.cvsExecution.CvsOperationActivity
+import com.intellij.cvsSupport2.cvsoperations.common.CvsRootDiscovery
 import com.intellij.cvsSupport2.cvsoperations.common.CvsRootDiscoveryState
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.util.Disposer
@@ -25,16 +28,22 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Collections
+import java.util.logging.Handler
+import java.util.logging.Level
+import java.util.logging.LogRecord
 import kotlin.io.path.createDirectories
 
 /**
- * Requirements "Discovery reuses its last result at start", "Mapping changes are handled within their subtree" and
- * "Discovery marks only new roots dirty" of capability working-copy-detection, through the plugin's own CVS root
+ * Requirements "Discovery reuses its last result at start", "Mapping changes are handled within their subtree",
+ * "Discovery marks only new roots dirty" and "Failed discovery is retried a bounded number of times" of capability
+ * working-copy-detection, through the plugin's own CVS root
  * discovery as CVS activation runs it in a test project.
  *
  * Layout: the project directory is the content root of the project's only module; working copies are fake (admin
  * files only, [FakeWorkingCopy]). "At project start" is a deactivation and activation of the CVS VCS, which is what
  * opening the project runs; the stored result lives in the project's [CvsRootDiscoveryState].
+ * Retry delays and unreadable directories are injected through the discovery's test hooks (design decision 18).
  */
 @TestApplication
 class RootDiscoveryTest {
@@ -45,6 +54,9 @@ class RootDiscoveryTest {
     private val module = project.moduleFixture(projectPath, addPathToSourceRoot = true)
     private val disposable = Disposer.newDisposable()
     private val probe = DiscoveryProbe({ project.get() }, disposable)
+    private val retries: MutableList<Pair<Runnable, Long>> = Collections.synchronizedList(ArrayList())
+    private val unreadable: MutableSet<Path> = Collections.synchronizedSet(HashSet())
+    private val warnings: MutableList<String> = Collections.synchronizedList(ArrayList())
 
     private val repository = ":pserver:anonymous@cvs.example.invalid:/cvsroot"
     private val otherRepository = ":ext:dev@cvs.other.invalid:/var/cvs"
@@ -261,6 +273,109 @@ class RootDiscoveryTest {
         assertEquals(setOf(top, extra, more), checkNotNull(storedResult()).roots.map(::real).toSet())
     }
 
+    @Test
+    @DisplayName("Failed walk is retried after the delays")
+    fun failedWalkIsRetriedAfterTheDelays() {
+        val (top, extra) = topAndBrokenExtra()
+
+        probe.setMappings(cvsMapping(top) + cvsMapping(extra))
+        failAllAttempts()
+
+        assertEquals(listOf(10_000L, 60_000L, 300_000L), retries.map { it.second })
+        assertEquals(4, probe.walks.size)
+        assertEquals(setOf(top.toString(), extra.toString()), mappingDirectories(probe.currentMappings()))
+        assertEquals(emptyList<List<Path>>(), probe.completions)
+    }
+
+    @Test
+    @DisplayName("Walk that failed during a command is retried after it")
+    fun walkThatFailedDuringACommandIsRetriedAfterIt() {
+        val (top, extra) = topAndBrokenExtra()
+        var command: CvsOperationActivity.Handle? = null
+        probe.onVisit = { if (command == null) command = CvsOperationActivity.getInstance(project()).begin() }
+
+        probe.setMappings(cvsMapping(top) + cvsMapping(extra))
+        probe.awaitUntil("the first walk") { probe.walks.size == 1 && probe.ends.isNotEmpty() }
+        repeat(5) { probe.pump() }
+        assertEquals(1, probe.walks.size)
+        unreadable.clear()
+        command!!.end()
+        probe.awaitCompletion()
+
+        assertEquals(emptyList<Pair<Runnable, Long>>(), retries)
+        assertEquals(2, probe.walks.size)
+        assertEquals(setOf(top, extra, real(extra.resolve("lib"))), probe.publishedRoots())
+    }
+
+    @Test
+    @DisplayName("Retry that succeeds publishes the result")
+    fun retryThatSucceedsPublishesTheResult() {
+        val (top, extra) = topAndBrokenExtra()
+        probe.setMappings(cvsMapping(top) + cvsMapping(extra))
+        awaitRetries(1)
+
+        unreadable.clear()
+        runRetry(0)
+        probe.awaitCompletion()
+
+        val lib = real(extra.resolve("lib"))
+        assertEquals(setOf(top, extra, lib), probe.publishedRoots())
+        assertEquals(setOf(top, extra, lib), checkNotNull(storedResult()).roots.map(::real).toSet())
+    }
+
+    @Test
+    @DisplayName("Exhausted retries log the failing paths")
+    fun exhaustedRetriesLogTheFailingPaths() {
+        val (top, extra) = topAndBrokenExtra()
+        probe.setMappings(cvsMapping(top) + cvsMapping(extra))
+        failAllAttempts()
+
+        val broken = extra.resolve("broken")
+        assertEquals(1, warnings.count { it.contains(broken.toString()) }, "$warnings")
+        mappingsChangedEvent()
+        assertEquals(4, probe.walks.size)
+        assertEquals(3, retries.size)
+    }
+
+    @Test
+    @DisplayName("Canceled walk is not retried")
+    fun canceledWalkIsNotRetried() {
+        val (top, extra) = topAndBrokenExtra()
+        unreadable.clear()
+        probe.onVisit = { ProgressManager.getInstance().progressIndicator?.cancel() }
+
+        probe.setMappings(cvsMapping(top) + cvsMapping(extra))
+        probe.awaitUntil("the canceled walk to end") { probe.ends.isNotEmpty() }
+        mappingsChangedEvent()
+
+        assertEquals(1, probe.starts.size)
+        assertEquals(emptyList<Pair<Runnable, Long>>(), retries)
+        assertEquals(emptyList<List<Path>>(), probe.completions)
+    }
+
+    // Review focus: a retry timer that fires after the mappings changed or after deactivation is dropped, and does not
+    // count as an attempt of the new mappings.
+    @Test
+    @DisplayName("A retry timer for older mappings or after deactivation is dropped")
+    fun aRetryTimerForOlderMappingsOrAfterDeactivationIsDropped() {
+        val (top, extra) = topAndBrokenExtra()
+        val other = workingCopy(projectDir().resolve("other"))
+        unreadable.add(real(other.resolve("broken").createDirectories()))
+        probe.setMappings(cvsMapping(top) + cvsMapping(extra))
+        awaitRetries(1)
+        probe.setMappings(cvsMapping(top) + cvsMapping(other))
+        awaitRetries(2)
+
+        runRetry(0)
+        repeat(5) { probe.pump() }
+        probe.deactivate()
+        runRetry(1)
+        repeat(5) { probe.pump() }
+
+        assertEquals(listOf(10_000L, 10_000L), retries.map { it.second })
+        assertEquals(2, probe.walks.size)
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
 
     private fun projectDir(): Path {
@@ -280,6 +395,60 @@ class RootDiscoveryTest {
     private fun state(): CvsRootDiscoveryState = project().getService(CvsRootDiscoveryState::class.java)
 
     private fun storedResult(): CvsRootDiscoveryState.Result? = state().result
+
+    /**
+     * A mapped working copy `top` and a working copy `extra` holding the nested working copy `lib` of another
+     * repository and a directory `broken` that the walk cannot read; discovery of `top` has completed, with the retry
+     * delays and the unreadable paths injected ([retries], [unreadable]) and its warnings recorded ([warnings]).
+     */
+    private fun topAndBrokenExtra(): Pair<Path, Path> {
+        val top = workingCopy(projectDir().resolve("top"))
+        val extra = workingCopy(projectDir().resolve("extra"))
+        FakeWorkingCopy.track(extra, workingCopy(extra.resolve("lib"), otherRepository))
+        unreadable.add(real(extra.resolve("broken").createDirectories()))
+        probe.startWith(cvsMapping(top))
+        probe.discovery().setRetrySchedulerForTests({ task, delay -> retries.add(task to delay) }, disposable)
+        probe.discovery().setUnreadableForTests({ path -> runCatching { real(path) }.getOrNull() in unreadable }, disposable)
+        val logger = java.util.logging.Logger.getLogger("#" + CvsRootDiscovery::class.java.name)
+        val handler = object : Handler() {
+            override fun publish(record: LogRecord) {
+                if (record.level == Level.WARNING) warnings.add(record.message)
+            }
+
+            override fun flush() {}
+
+            override fun close() {}
+        }
+        logger.addHandler(handler)
+        Disposer.register(disposable) { logger.removeHandler(handler) }
+        return top to extra
+    }
+
+    /** Lets the first walk and its 3 retries fail, then waits for the warning that ends them. */
+    private fun failAllAttempts() {
+        for (attempt in 1..3) {
+            awaitRetries(attempt)
+            runRetry(attempt - 1)
+        }
+        probe.awaitUntil("the warning after the last retry") { warnings.isNotEmpty() }
+        repeat(5) { probe.pump() }
+    }
+
+    private fun awaitRetries(count: Int) = probe.awaitUntil("$count scheduled retries") { retries.size >= count }
+
+    /** Fires the scheduled retry number [index] as its timer would, then runs the UI events it posts. */
+    private fun runRetry(index: Int) {
+        retries[index].first.run()
+        probe.pump()
+    }
+
+    /** Tells the project its VCS mappings changed without changing them, as the platform does after a refresh. */
+    private fun mappingsChangedEvent() {
+        runInEdtAndWait {
+            project().messageBus.syncPublisher(ProjectLevelVcsManager.VCS_CONFIGURATION_CHANGED).directoryMappingChanged()
+        }
+        repeat(10) { probe.pump() }
+    }
 
     /** Adds a module whose only content root is [contentRoot]. */
     private fun addModule(contentRoot: Path) {
