@@ -284,6 +284,25 @@ class MergeBranchesTest {
         assertEquals("one\n", text(a, ONE))
     }
 
+    @Test
+    @DisplayName("Merge reloads only what the update touched")
+    fun mergeReloadsOnlyWhatTheUpdateTouched() {
+        val (a, _) = roots("touched", listOf("BR_FIX"))
+        commit(a, "BR_FIX", ONE, "one\nfix\n")
+        assertEquals("one\n", BranchFixtures.vfsText(a.resolve(ONE)))
+        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        val behind = BranchFixtures.BehindVfs(a)
+        prompts.onAsk = { behind.changeOnDisk() }
+
+        val report = merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
+
+        println(report?.text())
+        assertEquals(1, prompts.asked.size, "${prompts.asked}")
+        assertEquals(listOf(module(a)), report!!.switched)
+        assertEquals("one\nfix\n", BranchFixtures.vfsText(a.resolve(ONE)))
+        assertEquals(BranchFixtures.BehindVfs.OLD, behind.vfsTimestamp(), "the rest of the root is not reloaded")
+    }
+
     // Review focus: nothing, not even the snapshot tag, happens before the answer.
     @Test
     @DisplayName("Merge cancelled")

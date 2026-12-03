@@ -21,9 +21,19 @@ import com.intellij.openapi.vcs.AbstractVcsHelper
 import com.intellij.openapi.vcs.FileStatus
 import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager
+import com.intellij.openapi.vcs.update.FileGroup
+import com.intellij.openapi.vcs.update.UpdatedFiles
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.vcsUtil.VcsUtil
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Runs OpenCVS handlers for the branch actions without a CVS tab or error dialogs (design decision 14). */
@@ -82,6 +92,82 @@ internal object CvsRunner {
             VfsUtil.markDirtyAndRefresh(false, true, true, dir)
             if (!project.isDisposed) VcsDirtyScopeManager.getInstance(project).dirDirtyRecursively(dir)
         }
+    }
+
+    /**
+     * Reloads from disk what a successful update of [root] touched (targeted-post-update-refresh): the files [updated]
+     * reports, the folder of each (so that created and removed files appear; for a path the IDE does not know yet, its
+     * nearest known folder), and every `CVS/` folder of a versioned folder below [root] — a switch that only changes a
+     * sticky tag rewrites `CVS/Tag` and `CVS/Entries` where no file is reported, and the branch state reads them through
+     * VFS events. Only the reported files are marked dirty for the change list, not the root. Runs to the end under a
+     * cancelled indicator, like [refresh]; a failed or cancelled update calls [refresh] instead.
+     */
+    fun refreshUpdated(project: Project, root: Path, updated: UpdatedFiles) {
+        ProgressManager.getInstance().executeNonCancelableSection {
+            val fileSystem = LocalFileSystem.getInstance()
+            val reported = reportedPaths(updated)
+            val admin = adminFolders(root).mapNotNull { fileSystem.findFileByNioFile(it) }
+            val touched = LinkedHashSet<VirtualFile>()
+            for (path in reported) {
+                knownAncestor(path)?.let(touched::add)
+                path.parent?.let(::knownAncestor)?.let(touched::add)
+            }
+            if (admin.isNotEmpty()) VfsUtil.markDirtyAndRefresh(false, true, true, *admin.toTypedArray())
+            if (touched.isNotEmpty()) VfsUtil.markDirtyAndRefresh(false, false, true, *touched.toTypedArray())
+            if (reported.isNotEmpty() && !project.isDisposed) {
+                VcsDirtyScopeManager.getInstance(project).filePathsDirty(reported.map { VcsUtil.getFilePath(it.toFile()) }, null)
+            }
+        }
+    }
+
+    /** Every path of every group (and child group) of [updated], absolute and normalized. */
+    private fun reportedPaths(updated: UpdatedFiles): List<Path> {
+        val paths = LinkedHashSet<Path>()
+        fun collect(group: FileGroup) {
+            for (file in group.files) {
+                try {
+                    paths.add(Path.of(file).toAbsolutePath().normalize())
+                } catch (_: InvalidPathException) {
+                    // Not a path of this file system: nothing of it to reload.
+                }
+            }
+            group.children.forEach(::collect)
+        }
+        updated.topLevelGroups.forEach(::collect)
+        return paths.toList()
+    }
+
+    /** The VFS file of [path], or of its nearest ancestor the VFS knows; null when it knows none. */
+    private fun knownAncestor(path: Path): VirtualFile? {
+        var current: Path? = path
+        while (current != null) {
+            LocalFileSystem.getInstance().findFileByNioFile(current)?.let { return it }
+            current = current.parent
+        }
+        return null
+    }
+
+    /**
+     * The `CVS/` folders of [root] and of every versioned folder below it, read from disk; the walk does not descend
+     * into a folder without a `CVS/` folder (an unversioned one, such as build output).
+     */
+    internal fun adminFolders(root: Path): List<Path> {
+        val found = ArrayList<Path>()
+        try {
+            Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    val admin = dir.resolve("CVS")
+                    if (!Files.isDirectory(admin)) return FileVisitResult.SKIP_SUBTREE
+                    found.add(admin)
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = FileVisitResult.CONTINUE
+            })
+        } catch (e: IOException) {
+            LOG.warn("Could not list the CVS folders of $root", e)
+        }
+        return found
     }
 
     /** Opens the branch popup for Show Merge; tests replace it, since a headless test cannot show a popup. */

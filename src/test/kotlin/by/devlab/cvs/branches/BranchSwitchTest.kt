@@ -310,6 +310,44 @@ class BranchSwitchTest {
     }
 
     @Test
+    @DisplayName("Switch reloads only what the update touched")
+    fun switchReloadsOnlyWhatTheUpdateTouched() {
+        val (a, _) = roots("touched", branches = listOf("BR_RELEASE"))
+        commitAsBob(a, "BR_RELEASE", ONE, "one\nrelease\n")
+        assertEquals("one\n", BranchFixtures.vfsText(a.resolve(ONE)))
+        // The VFS knows every child of dir/CVS: a Tag file it was not told about stays unknown.
+        BranchFixtures.virtualFile(a.resolve("dir/CVS")).children
+        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        val behind = BranchFixtures.BehindVfs(a)
+        prompts.onAsk = { behind.changeOnDisk() }
+
+        val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a))
+
+        println(report?.text())
+        assertEquals(1, prompts.asked.size, "${prompts.asked}")
+        assertEquals(listOf(a.fileName.toString()), report!!.switched)
+        assertEquals("one\nrelease\n", BranchFixtures.vfsText(a.resolve(ONE)))
+        assertEquals("TBR_RELEASE", BranchFixtures.vfsText(a.resolve("dir/CVS/Tag")).trim())
+        assertEquals(BranchFixtures.BehindVfs.OLD, behind.vfsTimestamp(), "the rest of the root is not reloaded")
+    }
+
+    @Test
+    @DisplayName("Failed switch reloads the whole root")
+    fun failedSwitchReloadsTheWholeRoot() {
+        val (a, _) = roots("touchfail", branches = listOf("BR_RELEASE"))
+        unreachable(a)
+        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        val behind = BranchFixtures.BehindVfs(a)
+        prompts.onAsk = { behind.changeOnDisk() }
+
+        val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a))
+
+        println(report?.text())
+        assertEquals(listOf(a.fileName.toString()), report!!.failed.map { it.first })
+        assertEquals(BranchFixtures.BehindVfs.NEW, behind.vfsTimestamp())
+    }
+
+    @Test
     @DisplayName("No warning without changes")
     fun noWarningWithoutChanges() {
         val (a, b) = roots("quiet", branches = listOf("BR_RELEASE"))

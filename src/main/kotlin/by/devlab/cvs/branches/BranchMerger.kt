@@ -182,7 +182,8 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
      * changed. Returns whether the change list had taken in the root.
      */
     private fun recordChanged(root: Path, merge: UnfinishedMerge, updated: UpdatedFiles): Boolean {
-        val snapshot = LocalChanges.read(project, listOf(root))
+        // The update already reloaded what it touched, or the whole root after a failure or a cancel.
+        val snapshot = LocalChanges.read(project, listOf(root), reload = false)
         val reported = MERGED_GROUPS.flatMap { updated.getGroupById(it)?.files.orEmpty() }.mapNotNull(::absolute)
         val changed = (snapshot.files[root].orEmpty() + reported).distinct()
         val files = changed.mapNotNull { file -> relative(root, file)?.let { it to entryRevision(file).orEmpty() } }.toMap()
@@ -203,11 +204,13 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
         if (targets.isEmpty()) return RootResult(null, inTheWay = blocked)
         val handler = CommandCvsHandler.createUpdateHandler(targets.toTypedArray(), settings, project, updated)
         handler.addCvsListener(UpdatedFilesProcessor(updated))
+        var succeeded = false
         val error = try {
-            CvsRunner.run(project, handler)
+            CvsRunner.run(project, handler).also { succeeded = it == null }
         } finally {
-            // Also after a cancel, which may have merged part of the files (cancellable-branch-operations decision 6).
-            CvsRunner.refresh(project, root)
+            // Only what the update touched after a success (targeted-post-update-refresh); the whole root after a
+            // failure or a cancel, which may have merged part of the files (cancellable-branch-operations decision 6).
+            if (succeeded) CvsRunner.refreshUpdated(project, root, updated) else CvsRunner.refresh(project, root)
         }
         return RootResult(error, Conflicts.of(updated, binaryReplaced = true) { file -> "${BranchSwitcher.rootName(root)}/${relativeReported(root, file)}" }, blocked)
     }

@@ -14,6 +14,7 @@ import com.intellij.openapi.vcs.VcsDirectoryMapping
 import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.ChangeListManagerImpl
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.runInEdtAndWait
@@ -24,6 +25,7 @@ import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.FileTime
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
@@ -117,4 +119,39 @@ object BranchFixtures {
             Disposer.dispose(disposable)
         }
     }
+
+    /**
+     * A file two folders deep in the unversioned folder `build` of [root], known to the VFS with an old timestamp;
+     * [changeOnDisk] rewrites it on disk behind the VFS with the timestamp [NEW]. Whether the IDE took the change in
+     * tells whether the root was reloaded as a whole (targeted-post-update-refresh).
+     */
+    class BehindVfs(root: Path) {
+        val file: Path = root.resolve("build/classes/out.txt")
+
+        init {
+            Files.createDirectories(file.parent)
+            Files.writeString(file, "old\n")
+            Files.setLastModifiedTime(file, FileTime.fromMillis(OLD))
+            virtualFile(root).refresh(false, true)
+            check(vfsTimestamp() == OLD) { "the VFS does not see $file" }
+        }
+
+        fun changeOnDisk() {
+            Files.writeString(file, "new, longer\n")
+            Files.setLastModifiedTime(file, FileTime.fromMillis(NEW))
+        }
+
+        /** The timestamp the VFS holds for [file], without reloading it. */
+        fun vfsTimestamp(): Long = checkNotNull(LocalFileSystem.getInstance().findFileByNioFile(file)) { "no VFS file for $file" }.timeStamp
+
+        companion object {
+            const val OLD = 1_600_000_000_000L
+            const val NEW = 1_700_000_000_000L
+        }
+    }
+
+    /** The text the VFS holds for [path] (its cached content, unless a refresh saw the file change), with `\n` lines. */
+    fun vfsText(path: Path): String =
+        VfsUtilCore.loadText(checkNotNull(LocalFileSystem.getInstance().findFileByNioFile(path)) { "no VFS file for $path" })
+            .replace("\r\n", "\n")
 }

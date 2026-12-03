@@ -109,11 +109,18 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
     fun run(changeset: CvsChangeList, direction: Direction, roots: List<Path>): BranchReport? {
         val plans = plan(changeset, direction, roots)
         val active = plans.filter { it.skip == null }
-        val modified = LocalChanges.files(project, active.map { it.root }).values.flatten().map(::normalized).toSet()
-        // Only the changeset's own files with local changes are confirmed, once, before anything changes.
+        val snapshot = LocalChanges.read(project, active.map { it.root })
+        val modified = snapshot.files.values.flatten().map(::normalized).toSet()
+        // Only the changeset's own files with local changes are confirmed, once, before anything changes; while the
+        // change list is still updating it may lack some, so the user is asked all the same (targeted-post-update-refresh).
         val changes = active.associate { plan -> plan.name to plan.files.count { normalized(it.file) in modified } }.filterValues { it > 0 }
+        val incomplete = active.isNotEmpty() && !snapshot.complete
         // After a cancel during the preparation nothing is asked: the loop ends in the cancel report.
-        if (changes.isNotEmpty() && !isCancelled() && !prompts.confirmMerge(project, subject(changeset, direction), changes)) return null
+        if ((changes.isNotEmpty() || incomplete) && !isCancelled() &&
+            !prompts.confirmMerge(project, subject(changeset, direction), changes, incomplete)
+        ) {
+            return null
+        }
         val merged = ArrayList<String>()
         var conflicts = Conflicts()
         val failed = ArrayList<Pair<String, String>>()
@@ -158,6 +165,7 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
         val notes = buildList {
             if (headUpdated.isNotEmpty()) add("$ALSO_UPDATED ${headUpdated.joinToString(", ")}")
             notChanged.forEach { add("Not changed: $it") }
+            if (incomplete) add(STILL_UPDATING_NOTE)
         }
         val report = BranchReport(
             title(changeset, direction), merged, skipped, conflicts.names, failed,
@@ -378,6 +386,9 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
         /** Added to a "Not changed" note when the file could not be fetched again with its keywords expanded. */
         const val KEYWORDS_COMPRESSED = "its keywords stay compressed"
         const val ALSO_UPDATED = "Also updated to the head of its branch:"
+
+        /** The report note of a run asked while the change list was still updating (targeted-post-update-refresh). */
+        const val STILL_UPDATING_NOTE = "The change list was still updating: uncommitted changes may be mixed with the changeset."
 
         /** The report of a root a cancel interrupted after a join of its files had started (decision 13). */
         const val PARTLY_MERGED = "may be partly merged"

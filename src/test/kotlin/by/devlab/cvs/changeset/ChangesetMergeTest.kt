@@ -11,6 +11,7 @@ import by.devlab.cvs.branches.CancellingIndicator
 import by.devlab.cvs.branches.BranchState
 import by.devlab.cvs.branches.LocalChanges
 import by.devlab.cvs.branches.ReportAction
+import by.devlab.cvs.branches.STILL_UPDATING
 import by.devlab.cvs.branches.TestPrompts
 import by.devlab.cvs.branches.runCancellable
 import by.devlab.cvs.changeset.ChangesetJoins.Direction
@@ -395,6 +396,40 @@ class ChangesetMergeTest {
         assertEquals(emptyList<String>(), prompts.asked)
         assertEquals(lines(2 to "L2 changeset").lines().drop(1), text(root, ONE).lines().drop(1))
         assertEquals("two, local\n", text(root, TWO))
+    }
+
+    // --- A changeset merge asks while the change list is still updating ---
+
+    @Test
+    @DisplayName("Changeset merge asks while the change list is still updating")
+    fun changesetMergeAsksWhileTheChangeListIsStillUpdating() {
+        val (root, changeset) = trunkWithChangeset("lag")
+        val before = contents(root)
+        prompts.confirmMerge = false
+
+        val report = BranchFixtures.stillUpdating(project.get()) { merger().run(changeset, Direction.MERGE, listOf(root)) }
+
+        println(prompts.asked)
+        assertEquals(1, prompts.asked.size, "${prompts.asked}")
+        assertTrue(prompts.asked.single().endsWith(STILL_UPDATING), prompts.asked.single())
+        assertEquals(null, report)
+        assertEquals(before, contents(root))
+    }
+
+    @Test
+    @DisplayName("Changeset undo reports that the change list was still updating")
+    fun changesetUndoReportsThatTheChangeListWasStillUpdating() {
+        val root = root("lagundo", one = lines())
+        edit(root, ONE, lines(2 to "L2 changeset"), "the changeset")
+        val changeset = changeset(root, "the changeset")
+
+        val report = BranchFixtures.stillUpdating(project.get()) { merger().run(changeset, Direction.UNDO, listOf(root)) }!!
+
+        println(report.text())
+        assertEquals(1, prompts.asked.size, "${prompts.asked}")
+        assertTrue(prompts.asked.single().endsWith(STILL_UPDATING), prompts.asked.single())
+        assertEquals(lines().lines().drop(1), text(root, ONE).lines().drop(1))
+        assertTrue(report.notes.any { it.startsWith("The change list was still updating") }, report.text())
     }
 
     // --- One report per changeset merge or undo ---

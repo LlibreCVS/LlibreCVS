@@ -36,14 +36,16 @@ internal object LocalChanges {
      * The changed files of each of [roots] from the IDE's change list after it took in the current disk state, or after
      * [wait] ran out (local-changes-check). The open documents are saved and the outermost of the roots are reloaded
      * from disk; the VFS events of that reload mark the changed files dirty, so the change list rescans only those, not
-     * the whole roots. Call it off the UI thread.
+     * the whole roots. Without [reload] nothing is reloaded: a caller that already reloaded what changed (an update
+     * that reloaded what it touched, targeted-post-update-refresh) skips the walk over the roots. Call it off the UI
+     * thread.
      */
-    fun read(project: Project, roots: List<Path>): Snapshot {
+    fun read(project: Project, roots: List<Path>, reload: Boolean = true): Snapshot {
         if (roots.isEmpty()) return Snapshot(emptyMap(), complete = true)
         val save = { FileDocumentManager.getInstance().saveAllDocuments() }
         val application = ApplicationManager.getApplication()
         if (application.isDispatchThread) save() else application.invokeAndWait(save)
-        ProgressManager.getInstance().executeNonCancelableSection {
+        if (reload) ProgressManager.getInstance().executeNonCancelableSection {
             val dirs = outermost(roots).mapNotNull { LocalFileSystem.getInstance().refreshAndFindFileByNioFile(it) }
             if (dirs.isNotEmpty()) VfsUtil.markDirtyAndRefresh(false, true, true, *dirs.toTypedArray())
         }

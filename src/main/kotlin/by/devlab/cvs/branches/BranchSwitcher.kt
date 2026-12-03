@@ -318,18 +318,20 @@ class BranchSwitcher internal constructor(
             is SwitchTarget.Date -> DateUpdateSettings(target.cutoff.utcText, readOnly)
         }
         val files = arrayOf(VcsUtil.getFilePath(root.toFile(), true))
+        var succeeded = false
         val error = try {
             val handler = CommandCvsHandler.createUpdateHandler(files, settings, project, updated)
             // What CvsUpdateEnvironment does: the processor sorts CVS's per-file answers into the update groups.
             handler.addCvsListener(UpdatedFilesProcessor(updated))
-            CvsRunner.run(project, handler)
+            CvsRunner.run(project, handler).also { succeeded = it == null }
         } catch (e: Exception) {
             // A cancel or another control-flow exception ends the operation; it is not a root's failure (decision 22).
             if (e is ControlFlowException) throw e
             e.message ?: e.toString()
         } finally {
-            // Also after a cancel, which may have left the root partly updated (cancellable-branch-operations decision 6).
-            CvsRunner.refresh(project, root)
+            // Only what the update touched after a success (targeted-post-update-refresh); the whole root after a
+            // failure or a cancel, which may have left it partly updated (cancellable-branch-operations decision 6).
+            if (succeeded) CvsRunner.refreshUpdated(project, root, updated) else CvsRunner.refresh(project, root)
         }
         return UpdateResult(error, Conflicts.of(updated) { relative(root, name, it) })
     }
