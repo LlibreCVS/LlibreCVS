@@ -4,6 +4,7 @@ import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.CvsTestSession.UpdateOptions
 import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures
+import by.devlab.cvs.branches.CancellingIndicator
 import by.devlab.cvs.branches.BranchFixtures.refreshed
 import by.devlab.cvs.branches.BranchKind
 import by.devlab.cvs.branches.BranchState
@@ -13,6 +14,7 @@ import by.devlab.cvs.branches.ReportAction
 import by.devlab.cvs.branches.SwitchChoice
 import by.devlab.cvs.branches.SwitchTarget
 import by.devlab.cvs.branches.TestPrompts
+import by.devlab.cvs.branches.runCancellable
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.junit5.fixture.tempPathFixture
@@ -376,6 +378,32 @@ class UpdateToChangesetTest {
 
         assertEquals(listOf(module to "on branch BR_SIDE"), report!!.skipped)
         assertEquals(BranchState(BranchKind.BRANCH, "BR_SIDE"), BranchState.read(root))
+    }
+
+    @Test
+    @DisplayName("Update to This Changeset cancelled")
+    fun updateToThisChangesetCancelled() {
+        val a = root("cancel-a")
+        val b = root("cancel-b")
+        edit(a, ONE, "one, changeset\n", "the changeset")
+        Thread.sleep(PAUSE)
+        edit(a, ONE, "one, later\n", "a later edit")
+        edit(b, ONE, "one, later\n", "a later edit")
+        val cutoff = cutoff(a, "the changeset")
+
+        val (report, _) = BranchFixtures.notified(project.get()) {
+            runCancellable(CancellingIndicator.onFileOf(a)) { switcher().switch(SwitchTarget.Date(cutoff), listOf(a, b)) }
+        }
+
+        println(report?.text())
+        assertEquals(BranchState.TRUNK, BranchState.read(b))
+        assertEquals("one, later\n", text(b, ONE))
+        assertEquals(
+            listOf(a.fileName.toString() to "may be partly updated; run Update to This Changeset again"),
+            report!!.cancelled,
+        )
+        assertEquals(listOf(b.fileName.toString() to "cancelled"), report.skipped)
+        assertEquals(emptyList<String>(), report.switched)
     }
 
     private fun recordMerge(root: Path) = MergeService.getInstance(project.get()).record(
