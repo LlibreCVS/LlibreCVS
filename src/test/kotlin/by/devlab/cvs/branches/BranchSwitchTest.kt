@@ -754,6 +754,25 @@ class BranchSwitchTest {
     }
 
     @Test
+    @DisplayName("Switch cancelled before any root")
+    fun switchCancelledBeforeAnyRoot() {
+        val (a, b) = roots("cancel-before", branches = listOf("BR_RELEASE"))
+        val filesBefore = session.workingFiles(a) + session.workingFiles(b)
+
+        val (report, _) = notified {
+            runCancellable(CancellingIndicator.atOnce()) { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
+        }
+
+        println(report?.text())
+        assertSticky(a, "")
+        assertSticky(b, "")
+        assertEquals(filesBefore, session.workingFiles(a) + session.workingFiles(b))
+        assertEquals(emptyList<String>(), report!!.switched)
+        assertEquals(listOf(a.fileName.toString() to "cancelled", b.fileName.toString() to "cancelled"), report.skipped)
+        assertTrue(report.failed.isEmpty(), "${report.failed}")
+    }
+
+    @Test
     @DisplayName("Delete Branch cannot be cancelled")
     fun deleteBranchCannotBeCancelled() {
         val project = project.get()
