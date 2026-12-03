@@ -133,23 +133,7 @@ object MixedScan {
      */
     fun scan(root: Path, onDirectory: (Path) -> Unit = {}): MixedCount {
         val rootSticky = StickyTag.ofDirectoryTag(StickyTag.readDirectoryTag(root))
-        val charsets = CvsAdminSnapshot.AdminCharsets.current()
-        var files = 0
-        var dated = 0
-        val pending = ArrayDeque(listOf(root to CvsAdminSnapshot.read(root, charsets)))
-        while (pending.isNotEmpty()) {
-            val (dir, snapshot) = pending.removeFirst()
-            onDirectory(dir)
-            if (snapshot == null) continue
-            for (field in StickyTag.fileStickyFields(snapshot)) {
-                val sticky = StickyTag.ofEntry(field)
-                if (sticky == rootSticky) continue
-                files++
-                if (sticky?.date == true) dated++
-            }
-            pending.addAll(TrackedDirectories.of(dir, snapshot))
-        }
-        return MixedCount(files, dated)
+        return MixedModel(root).apply { run(onDirectory) }.count(rootSticky)
     }
 }
 
