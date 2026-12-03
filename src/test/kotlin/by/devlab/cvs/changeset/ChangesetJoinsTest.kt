@@ -10,7 +10,8 @@ import java.time.Instant
 
 /**
  * The join pairs of a changeset's file (single-changeset-merge design decision 5, branch-changeset-merge design
- * decisions 3 and 4), one case per row of its table in both directions. The server scenarios of [ChangesetMergeTest] prove them end to end.
+ * decisions 3 and 4), one case per row of its table in both directions. The server
+ * scenarios of [ChangesetMergeTest] prove them end to end.
  */
 class ChangesetJoinsTest {
 
@@ -35,6 +36,8 @@ class ChangesetJoinsTest {
             Case("branch first 1.2.2.1", "1.2.2.1", false, ChangesetJoins.Join.Args("1.2", "1.2.2.1"), ChangesetJoins.Join.Args("1.2.2.1", "1.2")),
             Case("branch later 1.2.2.3", "1.2.2.3", false, ChangesetJoins.Join.Args("1.2.2.2", "1.2.2.3"), ChangesetJoins.Join.Args("1.2.2.3", "1.2.2.2")),
             Case("added on a branch 1.1.2.1", "1.1.2.1", false, ChangesetJoins.Join.Args("1.1", "1.1.2.1"), ChangesetJoins.Join.Args("1.1.2.1", "1.1")),
+            Case("branch from a branch 1.2.2.1.4.1", "1.2.2.1.4.1", false, ChangesetJoins.Join.Args("1.2.2.1", "1.2.2.1.4.1"), ChangesetJoins.Join.Args("1.2.2.1.4.1", "1.2.2.1")),
+            Case("other vendor branch 1.1.3.1", "1.1.3.1", false, ChangesetJoins.Join.Args("1.1", "1.1.3.1"), ChangesetJoins.Join.Args("1.1.3.1", "1.1")),
             Case("removed on a branch dead 1.1.1.1.2.1", "1.1.1.1.2.1", true, ChangesetJoins.Join.Args("1.1.1.1", "1.1.1.1.2.1"), ChangesetJoins.Join.Args("1.1.1.1.2.1", "1.1.1.1")),
         )
         assertAll(cases.flatMap { case ->

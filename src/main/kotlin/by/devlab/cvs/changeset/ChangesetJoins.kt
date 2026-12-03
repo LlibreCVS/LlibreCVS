@@ -57,7 +57,8 @@ object ChangesetJoins {
 
     /**
      * The revision before [number]: its last part decreased by one, or for the first revision on a branch (`x.y.b.1`,
-     * not a vendor revision `1.1.1.n`) the branch point `x.y`; null for a trunk `n.1` or a malformed number.
+     * not a vendor revision `1.1.1.n`) the branch point `x.y`; null for a trunk `n.1` or when the last part is not a
+     * number.
      */
     private fun previous(number: String): String? {
         val parts = number.split('.')

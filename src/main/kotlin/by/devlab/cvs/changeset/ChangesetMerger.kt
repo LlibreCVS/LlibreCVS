@@ -44,8 +44,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Merges one committed changeset, from the trunk or a branch, into the project's CVS working copies, or undoes it there
- * (single-changeset-merge design decisions 3-18, branch-changeset-merge design decision 7): one keyword-safe join per file (`update -kk -j a [-j b]`), each file's previous
- * `CVS/Entries` options put back right after its join; nothing is committed and no tag is moved.
+ * (single-changeset-merge design decisions 3-18, branch-changeset-merge design decision 7): one keyword-safe join per
+ * file (`update -kk -j a [-j b]`), each file's previous `CVS/Entries` options put back right after its join; nothing is
+ * committed and no tag is moved.
  */
 class ChangesetMerger(private val project: Project, private val prompts: BranchPrompts = BranchPrompts.UI) {
 

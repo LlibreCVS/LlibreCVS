@@ -508,13 +508,14 @@ class ChangesetMergeTest {
         val a = copy(module, "brtrunk-a")
         val b = copy(module, "brtrunk-b")
         val headerBefore = text(a, ONE).lines().first()
+        val revisionBefore = session.revision(a.resolve(ONE))
 
         val first = merger().run(changeset(branch, "the first branch changeset"), Direction.MERGE, listOf(a))!!
         val second = merger().run(changeset(branch, "the second branch changeset"), Direction.MERGE, listOf(b))!!
 
         println(first.text())
         println(second.text())
-        assertTrue(headerBefore.startsWith("\$Header: ") && headerBefore.contains(session.revision(a.resolve(ONE))), headerBefore)
+        assertTrue(headerBefore.startsWith("\$Header: ") && headerBefore.contains(revisionBefore), headerBefore)
         assertEquals(lines(1 to "L1 branch", 3 to "L3 later").lines().drop(1), text(a, ONE).lines().drop(1))
         assertEquals(lines(3 to "L3 later", 5 to "L5 branch").lines().drop(1), text(b, ONE).lines().drop(1))
         for ((root, report) in listOf(a to first, b to second)) {
