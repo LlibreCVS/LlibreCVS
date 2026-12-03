@@ -17,7 +17,8 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.readBytes
 
 /**
- * Capability vcs-registration, requirement "Plugin uses no VCS action API scheduled for removal".
+ * Capability vcs-registration, requirements "Plugin uses no VCS action API scheduled for removal" and "Plugin does not
+ * use the checkout method scheduled for removal".
  *
  * Reads the constant pool of every class file of the plugin's compiled output (the code sources of the upstream Java
  * classes and of the plugin's Kotlin classes) and fails naming every class that references a forbidden platform API.
@@ -44,6 +45,22 @@ class RemovalApiUsageTest {
         val resource = "com/intellij/openapi/vcs/actions/VcsContextWrapper.class"
         val bytes = checkNotNull(javaClass.classLoader.getResourceAsStream(resource)) { "$resource not found" }.use { it.readAllBytes() }
         assertEquals(listOf(resource), offenders(mapOf(resource to bytes), VCS_CONTEXT))
+    }
+
+    @Test
+    @DisplayName("No class names the checkout method scheduled for removal")
+    fun noClassNamesTheCheckoutMethodScheduledForRemoval() {
+        assertNoReferences(DO_CHECKOUT)
+    }
+
+    @Test
+    @DisplayName("The scan finds a planted checkout call")
+    fun theScanFindsAPlantedCheckoutCall() {
+        // The platform's VcsCloneComponentStub calls CheckoutProvider.doCheckout in 2026.1-2026.3. When a platform
+        // update removes it, use any other platform class file that calls doCheckout.
+        val resource = "com/intellij/openapi/vcs/ui/VcsCloneComponentStub.class"
+        val bytes = checkNotNull(javaClass.classLoader.getResourceAsStream(resource)) { "$resource not found" }.use { it.readAllBytes() }
+        assertEquals(listOf(resource), offenders(mapOf(resource to bytes), DO_CHECKOUT))
     }
 
     private fun assertNoReferences(forbidden: String) {
@@ -100,13 +117,23 @@ class RemovalApiUsageTest {
         const val VCS_CONTEXT = "com/intellij/openapi/vcs/actions/VcsContext"
         const val VCS_CONTEXT_FACTORY_SERVICE = "com/intellij/openapi/vcs/actions/VcsContextFactory\$SERVICE"
 
+        const val DO_CHECKOUT = "doCheckout"
+
         /** Internal names no plugin class may reference; follow-up changes add theirs. */
         val FORBIDDEN = listOf(VCS_CONTEXT, VCS_CONTEXT_FACTORY_SERVICE)
 
-        /** The forbidden names that a `CONSTANT_Utf8` entry of the class file equals or holds as a descriptor. */
+        /** Method names no plugin class may name, matched only by exact equality with a `CONSTANT_Utf8` entry. */
+        val FORBIDDEN_METHODS = listOf(DO_CHECKOUT)
+
+        /**
+         * The forbidden internal names that a `CONSTANT_Utf8` entry of the class file equals or holds as a descriptor,
+         * and the forbidden method names that an entry equals.
+         */
         fun forbiddenNamesIn(classFile: ByteArray): Set<String> {
             val strings = utf8Constants(classFile)
-            return FORBIDDEN.filter { name -> strings.any { it == name || it.contains("L$name;") } }.toSet()
+            val types = FORBIDDEN.filter { name -> strings.any { it == name || it.contains("L$name;") } }
+            val methods = FORBIDDEN_METHODS.filter { it in strings }
+            return (types + methods).toSet()
         }
 
         /** The `CONSTANT_Utf8` entries of a class file's constant pool (JVMS 4.4). */
