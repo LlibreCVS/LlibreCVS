@@ -20,6 +20,9 @@ import com.intellij.openapi.vcs.merge.MergeDialogCustomizer
 import com.intellij.openapi.vcs.merge.MergeProvider
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vcs.changes.Change
+import com.intellij.openapi.vcs.changes.ChangeList
+import com.intellij.openapi.vcs.changes.ChangeListListener
 import com.intellij.openapi.vcs.changes.ChangeListManagerImpl
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
@@ -40,6 +43,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Capability cvs-branch-popup, requirements "Switching and going back to the trunk over the roots" and "One report per
@@ -178,7 +182,7 @@ class BranchSwitchTest {
     }
 
     @Test
-    @DisplayName("Resolve Conflicts opens the merge dialog; Resolved files are not offered again")
+    @DisplayName("Resolve Conflicts opens the merge dialog; Resolved files are not offered again; Resolved file chosen again at once")
     fun resolveConflictsOpensTheMergeDialog() {
         val (a, b) = conflictingRoots("resolve")
         val (_, notification) = notified { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
@@ -198,8 +202,12 @@ class BranchSwitchTest {
         TestData.edit(a.resolve(ONE), "one, resolved\n".toByteArray())
         provider.conflictResolvedForFile(BranchFixtures.virtualFile(a.resolve(ONE)))
 
-        BranchFixtures.click(notification, "Resolve Conflicts…")
-        awaitUntil { dialogs.isNotEmpty() || notification.isExpired }
+        // The change list tells its listeners, the IDE's file statuses among them, on its own queue after the update
+        // the click waits for. Held there until the click has decided: the order in which it offered the file again.
+        holdChangeListEvents { dialogs.isNotEmpty() || notification.isExpired }.use {
+            BranchFixtures.click(notification, "Resolve Conflicts…")
+            awaitUntil { dialogs.isNotEmpty() || notification.isExpired }
+        }
 
         assertEquals(emptyList<Any>(), dialogs)
         assertTrue(notification.isExpired, "the report closes when no conflict is left")
@@ -1012,6 +1020,32 @@ class BranchSwitchTest {
         session.updateWith(project.get(), b, UpdateOptions(branch = "BR_RELEASE"))
         refreshed(project.get())
         return a to b
+    }
+
+    /**
+     * Holds the change-list events delivered to the project's listeners until [released] (at most 30 seconds): the
+     * change list delivers them one after another on its own queue, so the IDE's file statuses take in an update only
+     * after [released]. Closing it stops holding.
+     */
+    private fun holdChangeListEvents(released: () -> Boolean): AutoCloseable {
+        val disposable = Disposer.newDisposable()
+        val closed = AtomicBoolean()
+        fun hold() {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            while (!released() && !closed.get() && System.nanoTime() < deadline) Thread.sleep(20)
+        }
+        project.get().messageBus.connect(disposable).subscribe(ChangeListListener.TOPIC, object : ChangeListListener {
+            override fun changeListChanged(list: ChangeList) = hold()
+            override fun changesAdded(changes: Collection<Change>, toList: ChangeList) = hold()
+            override fun changesRemoved(changes: Collection<Change>, fromList: ChangeList) = hold()
+            override fun changedFileStatusChanged(upToDate: Boolean) = hold()
+            override fun unchangedFileStatusChanged(upToDate: Boolean) = hold()
+            override fun changeListUpdateDone() = hold()
+        })
+        return AutoCloseable {
+            closed.set(true)
+            Disposer.dispose(disposable)
+        }
     }
 
     /**

@@ -19,7 +19,6 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.AbstractVcsHelper
 import com.intellij.openapi.vcs.FileStatus
-import com.intellij.openapi.vcs.FileStatusManager
 import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -122,10 +121,12 @@ internal object CvsRunner {
 
     /**
      * Opens the merge dialog with the CVS merge provider for the files of [action] that still have conflicts: a text
-     * conflict while the IDE shows the file as merged with conflicts, a binary one while the file exists (notification-
-     * actions decisions 7, 12). With none left it closes [notification] and opens nothing. The files are read from disk
-     * and the statuses judged once the change list has taken them in, so that a click right after the operation, or
-     * right after a file was resolved, does not see a stale status.
+     * conflict while the change list sees the file as merged with conflicts, a binary one while the file exists
+     * (notification-actions decisions 7, 12). With none left it closes [notification] and opens nothing. The files are
+     * read from disk and the statuses judged once the change list has taken them in, so that a click right after the
+     * operation, or right after a file was resolved, does not see a stale status. The change list's own status is read,
+     * not the IDE's file status cache: that cache takes in the update only when the change list tells its listeners, on
+     * another thread and possibly after this callback (resolve-conflicts-race).
      */
     private fun resolveConflicts(project: Project, action: ReportAction.ResolveConflicts, notification: Notification) {
         val fileSystem = LocalFileSystem.getInstance()
@@ -135,10 +136,10 @@ internal object CvsRunner {
         found.forEach { (_, file) -> dirty.fileDirty(file) }
         ChangeListManager.getInstance(project).invokeAfterUpdate(true) {
             if (project.isDisposed) return@invokeAfterUpdate
-            val statuses = FileStatusManager.getInstance(project)
+            val changes = ChangeListManager.getInstance(project)
             val binary = action.binary.toSet()
             val files = found.filter { (path, file) ->
-                file.isValid && (path in binary || statuses.getStatus(file) == FileStatus.MERGED_WITH_CONFLICTS)
+                file.isValid && (path in binary || changes.getStatus(file) == FileStatus.MERGED_WITH_CONFLICTS)
             }.map { it.second }
             if (files.isEmpty()) {
                 notification.expire()
