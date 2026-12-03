@@ -52,7 +52,7 @@ class BranchSwitchTest {
     private val prompts = TestPrompts()
 
     @Test
-    @DisplayName("Switch all roots")
+    @DisplayName("Switch all roots; Report without conflicts offers no Resolve Conflicts")
     fun switchAllRoots() {
         val (a, b) = roots("all", branches = listOf("BR_RELEASE"))
 
@@ -63,6 +63,7 @@ class BranchSwitchTest {
         assertSticky(b, "BR_RELEASE")
         assertEquals(listOf(a.fileName.toString(), b.fileName.toString()), report!!.switched)
         assertTrue(report.failed.isEmpty(), "${report.failed}")
+        assertTrue(report.actions.none { it is ReportAction.ResolveConflicts }, "${report.actions}")
     }
 
     @Test
@@ -141,7 +142,7 @@ class BranchSwitchTest {
     }
 
     @Test
-    @DisplayName("Report of a switch")
+    @DisplayName("Report of a switch; Switch report offers Resolve Conflicts")
     fun reportOfASwitch() {
         val (a, b) = roots("report", branches = listOf("BR_RELEASE"))
         val module = a.fileName.toString()
@@ -164,6 +165,10 @@ class BranchSwitchTest {
         assertTrue(text.contains("Switched: $module"), text)
         assertTrue(text.contains("${b.fileName}: already on BR_RELEASE"), text)
         assertTrue(text.contains("Conflicts: $module/$ONE"), text)
+        val conflicting = a.resolve(ONE).toAbsolutePath().normalize()
+        assertEquals(listOf(conflicting), report.conflictFiles)
+        assertTrue(ReportAction.ResolveConflicts(listOf(conflicting)) in report.actions, "${report.actions}")
+        assertTrue("Resolve Conflicts…" in notification.actions.map { it.templateText }, "${notification.actions}")
     }
 
     @Test

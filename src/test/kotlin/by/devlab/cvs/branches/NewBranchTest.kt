@@ -93,6 +93,8 @@ class NewBranchTest {
     @DisplayName("Existing branch used, with the switch option on")
     fun existingBranchUsedSwitching() {
         val (a, b) = rootsWithFix("usedswitch")
+        // alice's own edit of the line BR_FIX holds otherwise: the switch to the existing branch leaves a conflict.
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
         prompts.newBranch = NewBranchRequest("BR_FIX", switch = true)
         prompts.existing = ExistingBranchChoice.USE
 
@@ -101,6 +103,9 @@ class NewBranchTest {
         println("${prompts.asked}\n${report?.text()}")
         assertSticky(a, "BR_FIX")
         assertSticky(b, "BR_FIX")
+        // Review focus: New Branch… carries the conflicting files as paths too, not only as names.
+        assertEquals(listOf("${a.fileName}/$ONE"), report!!.conflicts)
+        assertEquals(listOf(a.resolve(ONE).toAbsolutePath().normalize()), report.conflictFiles)
     }
 
     @Test

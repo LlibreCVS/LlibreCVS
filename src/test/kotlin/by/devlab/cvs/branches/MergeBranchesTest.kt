@@ -208,7 +208,7 @@ class MergeBranchesTest {
     }
 
     @Test
-    @DisplayName("Report of a merge")
+    @DisplayName("Report of a merge; Merge report offers Resolve Conflicts")
     fun reportOfAMerge() {
         val (a, b) = roots("report", emptyList())
         session.branch(module(a), "BR_FIX")
@@ -228,6 +228,10 @@ class MergeBranchesTest {
         assertTrue(text.contains("Merged: ${module(a)}"), text)
         assertTrue(text.contains("${module(b)}: lacks the branch BR_FIX"), text)
         assertTrue(text.contains("Conflicts: ${module(a)}/$ONE"), text)
+        val conflicting = a.resolve(ONE).toAbsolutePath().normalize()
+        assertEquals(listOf(conflicting), report.conflictFiles)
+        assertTrue(ReportAction.ResolveConflicts(listOf(conflicting)) in report.actions, "${report.actions}")
+        assertTrue("Resolve Conflicts…" in notification.actions.map { it.templateText }, "${notification.actions}")
     }
 
     @Test
