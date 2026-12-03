@@ -1,10 +1,8 @@
 package by.devlab.cvs.branches
 
-import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration
+import com.intellij.cvsSupport2.cvsoperations.common.CvsAdminSnapshot
 import com.intellij.cvsSupport2.cvsoperations.common.FindAllRootsHelper
-import com.intellij.openapi.application.ApplicationManager
 import java.io.IOException
-import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -117,8 +115,9 @@ data class MixedCount(val files: Int, val dated: Int)
 
 /**
  * Counts the files of a working copy whose sticky tag differs from its root's (design decisions 7, 15, 18). It reads
- * only `CVS/Entries`, `CVS/Entries.Log`, `CVS/Tag`, `CVS/Root` and `CVS/Repository` and walks only the
- * subdirectories the working copy tracks, so a nested checkout of its own never marks the outer root.
+ * only `CVS/Entries`, `CVS/Entries.Log`, `CVS/Tag`, `CVS/Root` and `CVS/Repository`, each of each directory at most
+ * once, and walks only the subdirectories the working copy tracks, so a nested checkout of its own never marks the
+ * outer root.
  */
 object MixedScan {
 
@@ -134,19 +133,21 @@ object MixedScan {
      */
     fun scan(root: Path, onDirectory: (Path) -> Unit = {}): MixedCount {
         val rootSticky = StickyTag.ofDirectoryTag(StickyTag.readDirectoryTag(root))
+        val charsets = CvsAdminSnapshot.AdminCharsets.current()
         var files = 0
         var dated = 0
-        val pending = ArrayDeque(listOf(root))
+        val pending = ArrayDeque(listOf(root to CvsAdminSnapshot.read(root, charsets)))
         while (pending.isNotEmpty()) {
-            val dir = pending.removeFirst()
+            val (dir, snapshot) = pending.removeFirst()
             onDirectory(dir)
-            for (field in StickyTag.fileStickyFields(dir)) {
+            if (snapshot == null) continue
+            for (field in StickyTag.fileStickyFields(snapshot)) {
                 val sticky = StickyTag.ofEntry(field)
                 if (sticky == rootSticky) continue
                 files++
                 if (sticky?.date == true) dated++
             }
-            pending.addAll(TrackedDirectories.of(dir))
+            pending.addAll(TrackedDirectories.of(dir, snapshot))
         }
         return MixedCount(files, dated)
     }
@@ -180,40 +181,15 @@ internal object StickyTag {
     }
 
     /**
-     * The sticky field of every file [dir]'s `CVS/Entries` lists, with the additions and removals of its
-     * `CVS/Entries.Log` applied. The files are decoded as ISO-8859-1: only the ASCII sticky field is used, and file
-     * names written in any encoding keep their bytes (windows-1251 entries, design risks).
+     * The sticky field of every file the directory of [snapshot] lists in `CVS/Entries`, with the additions and
+     * removals of its `CVS/Entries.Log` applied (`CvsAdminSnapshot.fileStickyFields`); none when they cannot be read.
      */
-    fun fileStickyFields(dir: Path): Collection<String> {
-        val files = LinkedHashMap<String, String>()
-        for (line in adminLines(dir, "Entries")) {
-            if (line.startsWith("/")) entryName(line)?.let { files[it] = stickyField(line) }
-        }
-        for (line in adminLines(dir, "Entries.Log")) {
-            val entry = line.substring(2.coerceAtMost(line.length))
-            if (!entry.startsWith("/")) continue
-            val name = entryName(entry) ?: continue
-            when {
-                line.startsWith("A ") -> files[name] = stickyField(entry)
-                line.startsWith("R ") -> files.remove(name)
-            }
-        }
-        return files.values
-    }
-
-    private fun entryName(line: String): String? = line.split('/').getOrNull(1)?.takeIf { it.isNotEmpty() }
-
-    private fun stickyField(line: String): String = line.split('/').getOrElse(5) { "" }.trim()
-
-    private fun adminLines(dir: Path, name: String): List<String> {
-        val file = dir.resolve("CVS").resolve(name)
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return emptyList()
-        return try {
-            Files.readString(file, Charsets.ISO_8859_1).split('\n').map { it.removeSuffix("\r") }
+    fun fileStickyFields(snapshot: CvsAdminSnapshot): List<String> =
+        try {
+            snapshot.fileStickyFields()
         } catch (_: IOException) {
             emptyList()
         }
-    }
 
     /** The first line of [dir]'s `CVS/Tag`, or null when there is none or it cannot be read. */
     fun readDirectoryTag(dir: Path): String? {
@@ -230,16 +206,25 @@ internal object StickyTag {
 
 /**
  * The subdirectories a working-copy directory tracks, found the way working-copy detection finds them
- * (`FindAllRootsHelper.isTrackedChild`): listed as `D/<name>/` in `CVS/Entries` or added in `CVS/Entries.Log`
- * (the last log line wins), a working-copy directory itself, on the same `CVS/Root`, and with a repository path that
- * continues the parent's. Names are matched in each usual CVS encoding (the CVS settings' encoding, UTF-8, the OS
- * encoding), and without regard to case where the file system ignores case.
+ * (`CvsAdminSnapshot.tracks`): listed as `D/<name>/` in `CVS/Entries` or added in `CVS/Entries.Log` (the last log line
+ * wins), a working-copy directory itself, on the same `CVS/Root`, and with a repository path that continues the
+ * parent's. Names are matched in each usual CVS encoding (the CVS settings' encoding, UTF-8, the OS encoding), and
+ * without regard to case where the file system ignores case.
  */
 internal object TrackedDirectories {
 
     /** The tracked subdirectories of the working-copy directory [dir], sorted by path. */
     fun of(dir: Path): List<Path> {
-        if (!isWorkingCopyDirectory(dir)) return emptyList()
+        val snapshot = CvsAdminSnapshot.read(dir, CvsAdminSnapshot.AdminCharsets.current()) ?: return emptyList()
+        return of(dir, snapshot).map { it.first }
+    }
+
+    /**
+     * The tracked subdirectories of the working-copy directory [dir] whose admin files [snapshot] holds, sorted by
+     * path, each with its own snapshot (read with the same encodings). A subdirectory whose admin files cannot be read
+     * is not tracked; none are when [dir]'s entries cannot be read.
+     */
+    fun of(dir: Path, snapshot: CvsAdminSnapshot): List<Pair<Path, CvsAdminSnapshot>> {
         val children = try {
             Files.newDirectoryStream(dir).use { stream ->
                 stream.filter { it.fileName.toString() != "CVS" && Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
@@ -248,8 +233,27 @@ internal object TrackedDirectories {
             return emptyList()
         }
         if (children.isEmpty()) return emptyList()
-        val listed = listedNames(dir)
-        return children.filter { tracks(dir, listed, it) }.sortedBy { it.toString() }
+        val listed = try {
+            snapshot.listedNames()
+        } catch (_: IOException) {
+            return emptyList()
+        }
+        return children.sortedBy { it.toString() }.mapNotNull { child -> tracked(listed, snapshot, child) }
+    }
+
+    /**
+     * [child] with its snapshot when the directory of [parent], listing the directory names [listed], tracks it. The
+     * child's admin files are read only when its name is listed (in any case).
+     */
+    fun tracked(listed: Set<String>, parent: CvsAdminSnapshot, child: Path): Pair<Path, CvsAdminSnapshot>? {
+        val name = child.fileName.toString()
+        if (listed.none { it.equals(name, ignoreCase = true) }) return null
+        val snapshot = CvsAdminSnapshot.read(child, parent.charsets) ?: return null
+        return try {
+            if (parent.tracks(child, snapshot)) child to snapshot else null
+        } catch (_: IOException) {
+            null
+        }
     }
 
     /**
@@ -260,94 +264,5 @@ internal object TrackedDirectories {
         val admin = dir.resolve("CVS")
         return FindAllRootsHelper.entriesFile(dir) != null &&
             listOf("Root", "Repository").all { Files.isRegularFile(admin.resolve(it), LinkOption.NOFOLLOW_LINKS) }
-    }
-
-    /** Whether [dir] is a working-copy directory that its parent does not track: a root of its own. */
-    fun isRoot(dir: Path): Boolean {
-        if (!isWorkingCopyDirectory(dir)) return false
-        val parent = dir.parent ?: return true
-        return dir !in of(parent)
-    }
-
-    private fun listedNames(dir: Path): Set<String> {
-        val entries = try {
-            FindAllRootsHelper.readEntries(dir)
-        } catch (_: IOException) {
-            ByteArray(0)
-        }
-        val log = bytes(dir.resolve("CVS/Entries.Log"))
-        val names = HashSet<String>()
-        for (charset in adminFileCharsets()) {
-            val listed = LinkedHashSet<String>()
-            for (line in lines(entries, charset)) directoryName(line)?.let { listed += it }
-            for (line in lines(log, charset)) {
-                val name = directoryName(line.substring(2.coerceAtMost(line.length))) ?: continue
-                if (line.startsWith("A ")) listed += name
-                if (line.startsWith("R ")) listed -= name
-            }
-            names += listed
-        }
-        return names
-    }
-
-    /**
-     * Whether [parent], listing the directory names [listed], tracks [child]. Where the file system ignores case, a
-     * name and a repository path that differ from the parent's only in case also match (a repository can hold `TIN`
-     * and `tin`, which share one directory there); this is probed only when the exact comparison fails.
-     */
-    private fun tracks(parent: Path, listed: Set<String>, child: Path): Boolean {
-        val name = child.fileName.toString()
-        if (name in listed && continuesParent(parent, child, ignoreCase = false)) return true
-        return listed.any { it.equals(name, ignoreCase = true) } &&
-            FindAllRootsHelper.resolvesRegardlessOfCase(child) &&
-            continuesParent(parent, child, ignoreCase = true)
-    }
-
-    private fun continuesParent(parent: Path, child: Path, ignoreCase: Boolean): Boolean {
-        if (!isWorkingCopyDirectory(child)) return false
-        return try {
-            val parentRoot = Files.readString(parent.resolve("CVS/Root"), Charsets.ISO_8859_1).trim()
-            val childRoot = Files.readString(child.resolve("CVS/Root"), Charsets.ISO_8859_1).trim()
-            if (parentRoot != childRoot) return false
-            val parentRepository = bytes(parent.resolve("CVS/Repository"))
-            val childRepository = bytes(child.resolve("CVS/Repository"))
-            val name = child.fileName.toString()
-            adminFileCharsets().any { charset ->
-                String(childRepository, charset).trim()
-                    .equals(String(parentRepository, charset).trim().trimEnd('/') + "/" + name, ignoreCase)
-            }
-        } catch (_: IOException) {
-            false
-        }
-    }
-
-    private fun directoryName(line: String): String? {
-        if (!line.startsWith("D/")) return null
-        return line.substring(2).substringBefore('/').takeIf { it.isNotEmpty() }
-    }
-
-    private fun lines(bytes: ByteArray, charset: Charset): List<String> = String(bytes, charset).split(Regex("\r?\n"))
-
-    /** [file]'s bytes; none when it is missing or cannot be read (another process may hold it while rewriting it). */
-    private fun bytes(file: Path): ByteArray {
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return ByteArray(0)
-        return try {
-            Files.readAllBytes(file)
-        } catch (_: IOException) {
-            ByteArray(0)
-        }
-    }
-
-    private fun adminFileCharsets(): Set<Charset> {
-        val charsets = LinkedHashSet<Charset>()
-        if (ApplicationManager.getApplication() != null) {
-            val configured = CvsApplicationLevelConfiguration.getInstance().ENCODING
-            if (configured != CvsApplicationLevelConfiguration.DEFAULT && Charset.isSupported(configured)) {
-                charsets += Charset.forName(configured)
-            }
-        }
-        charsets += Charsets.UTF_8
-        System.getProperty("native.encoding")?.takeIf { Charset.isSupported(it) }?.let { charsets += Charset.forName(it) }
-        return charsets
     }
 }
