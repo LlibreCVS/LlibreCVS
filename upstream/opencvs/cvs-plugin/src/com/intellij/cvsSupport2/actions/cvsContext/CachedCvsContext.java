@@ -31,10 +31,28 @@ import java.util.Collection;
 /**
  * author: lesya
  */
+// LibreCVS upstream-patch: a full snapshot of the base context, taken in the constructor as the platform's
+// CachedVcsContext (which goes with the VcsContext interface scheduled for removal) took it: the actions read the
+// context later, off the UI thread and after the operation.
 public class CachedCvsContext implements CvsContext{
   private final boolean myIsActive;
   private final Collection<String> myDeletedFileNames;
   private final CvsLightweightFile[] myCvsLightweightFiles;
+
+  private final Project myProject;
+  private final VirtualFile mySelectedFile;
+  private final VirtualFile[] mySelectedFiles;
+  private final Collection<VirtualFile> mySelectedFilesCollection;
+  private final File mySelectedIOFile;
+  private final File[] mySelectedIOFiles;
+  private final FilePath mySelectedFilePath;
+  private final FilePath[] mySelectedFilePaths;
+  private final Editor myEditor;
+  private final Change[] mySelectedChanges;
+  private final ChangeList[] mySelectedChangeLists;
+  private final String myPlace;
+  private final String myActionName;
+  private final int myModifiers;
 
   private final CvsContext myVcsContext;
 
@@ -42,47 +60,61 @@ public class CachedCvsContext implements CvsContext{
     myIsActive = baseContext.cvsIsActive();
     myDeletedFileNames = baseContext.getDeletedFileNames();
     myCvsLightweightFiles = baseContext.getSelectedLightweightFiles();
+    myProject = baseContext.getProject();
+    mySelectedFile = baseContext.getSelectedFile();
+    mySelectedFiles = baseContext.getSelectedFiles();
+    mySelectedFilesCollection = baseContext.getSelectedFilesCollection();
+    mySelectedIOFile = baseContext.getSelectedIOFile();
+    mySelectedIOFiles = baseContext.getSelectedIOFiles();
+    mySelectedFilePath = baseContext.getSelectedFilePath();
+    mySelectedFilePaths = baseContext.getSelectedFilePaths();
+    myEditor = baseContext.getEditor();
+    mySelectedChanges = baseContext.getSelectedChanges();
+    mySelectedChangeLists = baseContext.getSelectedChangeLists();
+    myPlace = baseContext.getPlace();
+    myActionName = baseContext.getActionName();
+    myModifiers = baseContext.getModifiers();
     myVcsContext = baseContext;
   }
 
   @Override
-  public Project getProject() {
-    return myVcsContext.getProject();
+  public @Nullable Project getProject() {
+    return myProject;
   }
 
   @Override
-  public VirtualFile getSelectedFile() {
-    return myVcsContext.getSelectedFile();
+  public @Nullable VirtualFile getSelectedFile() {
+    return mySelectedFile;
   }
 
   @Override
   public String getActionName() {
-    return myVcsContext.getActionName();
+    return myActionName;
   }
 
   @Override
   public VirtualFile @NotNull [] getSelectedFiles() {
-    return myVcsContext.getSelectedFiles();
+    return mySelectedFiles;
   }
 
   @Override
   public Editor getEditor() {
-    return myVcsContext.getEditor();
+    return myEditor;
   }
 
   @Override
   public Collection<VirtualFile> getSelectedFilesCollection() {
-    return myVcsContext.getSelectedFilesCollection();
+    return mySelectedFilesCollection;
   }
 
   @Override
   public File[] getSelectedIOFiles() {
-    return myVcsContext.getSelectedIOFiles();
+    return mySelectedIOFiles;
   }
 
   @Override
   public int getModifiers() {
-    return myVcsContext.getModifiers();
+    return myModifiers;
   }
 
   @Override
@@ -92,12 +124,12 @@ public class CachedCvsContext implements CvsContext{
 
   @Override
   public String getPlace() {
-    return myVcsContext.getPlace();
+    return myPlace;
   }
 
   @Override
   public File getSelectedIOFile() {
-    return myVcsContext.getSelectedIOFile();
+    return mySelectedIOFile;
   }
 
   @Override
@@ -117,21 +149,21 @@ public class CachedCvsContext implements CvsContext{
 
   @Override
   public FilePath @NotNull [] getSelectedFilePaths() {
-    return myVcsContext.getSelectedFilePaths();
+    return mySelectedFilePaths;
   }
 
   @Override
-  public FilePath getSelectedFilePath() {
-    return myVcsContext.getSelectedFilePath();
+  public @Nullable FilePath getSelectedFilePath() {
+    return mySelectedFilePath;
   }
 
   @Override
   public ChangeList @Nullable [] getSelectedChangeLists() {
-    return myVcsContext.getSelectedChangeLists();
+    return mySelectedChangeLists;
   }
 
   @Override
   public Change @Nullable [] getSelectedChanges() {
-    return myVcsContext.getSelectedChanges();
+    return mySelectedChanges;
   }
 }

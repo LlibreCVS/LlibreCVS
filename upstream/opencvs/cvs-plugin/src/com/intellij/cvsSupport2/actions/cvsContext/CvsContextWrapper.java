@@ -17,13 +17,14 @@ package com.intellij.cvsSupport2.actions.cvsContext;
 
 import com.intellij.cvsSupport2.CvsVcs2;
 import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.ProjectLevelVcsManager;
-import com.intellij.openapi.vcs.actions.VcsContext;
-import com.intellij.openapi.vcs.actions.VcsContextFactory;
+import com.intellij.openapi.vcs.VcsDataKeys;
+import com.intellij.openapi.vcs.actions.VcsContextUtil;
 import com.intellij.openapi.vcs.changes.Change;
 import com.intellij.openapi.vcs.changes.ChangeList;
 import com.intellij.openapi.vcs.ui.Refreshable;
@@ -32,27 +33,35 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.Collection;
 
 /**
  * author: lesya
  */
+// LibreCVS upstream-patch: reads the action's data itself, as the platform's VcsContextWrapper (which goes with the
+// VcsContext interface scheduled for removal) does: project and editor from the common keys, changes and change lists
+// from the VCS keys, files and file paths through the platform's public VcsContextUtil.
 public class CvsContextWrapper implements CvsContext {
 
-  private final VcsContext myVcsContext;
   private final DataContext myContext;
+  private final int myModifiers;
+  private final String myPlace;
+  private final String myActionName;
 
-  private CvsContextWrapper(AnActionEvent actionEvent, final VcsContext vcsContext) {
+  private CvsContextWrapper(AnActionEvent actionEvent) {
     myContext = actionEvent.getDataContext();
-    myVcsContext = vcsContext;
+    myModifiers = actionEvent.getModifiers();
+    myPlace = actionEvent.getPlace();
+    myActionName = actionEvent.getPresentation().getText();
   }
 
   public static CvsContext createCachedInstance(AnActionEvent event) {
-    return new CachedCvsContext(new CvsContextWrapper(event, com.intellij.openapi.vcs.actions.VcsContextWrapper.createCachedInstanceOn(event)));
+    return new CachedCvsContext(new CvsContextWrapper(event));
   }
 
   public static CvsContext createInstance(AnActionEvent event) {
-    return new CvsContextWrapper(event, com.intellij.openapi.vcs.actions.VcsContextWrapper.createInstanceOn(event));
+    return new CvsContextWrapper(event);
   }
 
   @Override
@@ -64,7 +73,7 @@ public class CvsContextWrapper implements CvsContext {
 
   @Override
   public String getActionName() {
-    return myVcsContext.getActionName();
+    return myActionName;
   }
 
   @Override
@@ -82,38 +91,38 @@ public class CvsContextWrapper implements CvsContext {
   }
 
   @Override
-  public Project getProject() {
-    return myVcsContext.getProject();
+  public @Nullable Project getProject() {
+    return CommonDataKeys.PROJECT.getData(myContext);
   }
 
   @Override
-  public VirtualFile getSelectedFile() {
-    return myVcsContext.getSelectedFile();
+  public @Nullable VirtualFile getSelectedFile() {
+    return VcsContextUtil.selectedFilesIterable(myContext).first();
   }
 
   @Override
   public VirtualFile @NotNull [] getSelectedFiles() {
-    return myVcsContext.getSelectedFiles();
+    return VcsContextUtil.selectedFilesIterable(myContext).toList().toArray(VirtualFile.EMPTY_ARRAY);
   }
 
   @Override
   public Editor getEditor() {
-    return myVcsContext.getEditor();
+    return CommonDataKeys.EDITOR.getData(myContext);
   }
 
   @Override
   public Collection<VirtualFile> getSelectedFilesCollection() {
-    return myVcsContext.getSelectedFilesCollection();
+    return Arrays.asList(getSelectedFiles());
   }
 
   @Override
   public File[] getSelectedIOFiles() {
-    return myVcsContext.getSelectedIOFiles();
+    return Arrays.stream(getSelectedFilePaths()).map(FilePath::getIOFile).toArray(File[]::new);
   }
 
   @Override
   public int getModifiers() {
-    return myVcsContext.getModifiers();
+    return myModifiers;
   }
 
   @Override
@@ -123,31 +132,32 @@ public class CvsContextWrapper implements CvsContext {
 
   @Override
   public String getPlace() {
-    return myVcsContext.getPlace();
+    return myPlace;
   }
 
   @Override
   public File getSelectedIOFile() {
-    return myVcsContext.getSelectedIOFile();
+    FilePath path = getSelectedFilePath();
+    return path == null ? null : path.getIOFile();
   }
 
   @Override
   public FilePath @NotNull [] getSelectedFilePaths() {
-    return myVcsContext.getSelectedFilePaths();
+    return VcsContextUtil.selectedFilePathsIterable(myContext).toList().toArray(new FilePath[0]);
   }
 
   @Override
-  public FilePath getSelectedFilePath() {
-    return myVcsContext.getSelectedFilePath();
+  public @Nullable FilePath getSelectedFilePath() {
+    return VcsContextUtil.selectedFilePathsIterable(myContext).first();
   }
 
   @Override
   public ChangeList @Nullable [] getSelectedChangeLists() {
-    return myVcsContext.getSelectedChangeLists();
+    return VcsDataKeys.CHANGE_LISTS.getData(myContext);
   }
 
   @Override
   public Change @Nullable [] getSelectedChanges() {
-    return myVcsContext.getSelectedChanges();
+    return VcsDataKeys.CHANGES.getData(myContext);
   }
 }

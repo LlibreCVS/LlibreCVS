@@ -15,12 +15,53 @@
  */
 package com.intellij.cvsSupport2.actions.cvsContext;
 
-import com.intellij.openapi.vcs.actions.VcsContext;
+import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vcs.FilePath;
+import com.intellij.openapi.vcs.changes.Change;
+import com.intellij.openapi.vcs.changes.ChangeList;
 import com.intellij.openapi.vcs.ui.Refreshable;
+import com.intellij.openapi.vfs.VirtualFile;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
+import java.io.File;
 import java.util.Collection;
 
-public interface CvsContext extends VcsContext {
+// LibreCVS upstream-patch: no longer extends the platform's VcsContext (scheduled for removal); it declares the members
+// the CVS actions used from it, with the same signatures and nullability.
+public interface CvsContext {
+
+  @Nullable
+  Project getProject();
+
+  @Nullable
+  VirtualFile getSelectedFile();
+
+  VirtualFile @NotNull [] getSelectedFiles();
+
+  Collection<VirtualFile> getSelectedFilesCollection();
+
+  File getSelectedIOFile();
+
+  File[] getSelectedIOFiles();
+
+  @Nullable
+  FilePath getSelectedFilePath();
+
+  FilePath @NotNull [] getSelectedFilePaths();
+
+  Editor getEditor();
+
+  Change @Nullable [] getSelectedChanges();
+
+  ChangeList @Nullable [] getSelectedChangeLists();
+
+  String getPlace();
+
+  String getActionName();
+
+  int getModifiers();
 
   boolean cvsIsActive();
 
