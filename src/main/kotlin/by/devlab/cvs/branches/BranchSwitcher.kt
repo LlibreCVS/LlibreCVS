@@ -262,8 +262,8 @@ class BranchSwitcher internal constructor(
     }
 
     /** What the report says of a root whose update a cancel interrupted (cancellable-branch-operations decision 9). */
-    @Suppress("UNUSED_PARAMETER")
-    private fun cancelText(target: SwitchTarget): String = "may be partly switched; run the switch again"
+    private fun cancelText(target: SwitchTarget): String =
+        if (target is SwitchTarget.Date) "may be partly updated; run Update to This Changeset again" else "may be partly switched; run the switch again"
 
     /**
      * The working-copy roots that hold the [updated] paths of an update to a date, each once: a root itself, a folder's
