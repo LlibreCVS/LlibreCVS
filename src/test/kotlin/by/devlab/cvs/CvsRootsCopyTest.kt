@@ -1,6 +1,5 @@
 package by.devlab.cvs
 
-import com.intellij.CvsBundle
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration
 import com.intellij.cvsSupport2.config.CvsRootConfiguration
 import com.intellij.cvsSupport2.config.ui.CvsConfigurationsListEditor
@@ -63,9 +62,15 @@ class CvsRootsCopyTest {
 
     @Test
     @DisplayName("Copy shortcut on the roots list")
-    fun copyShortcutOnTheRootsList() = withRootsDialog { _, copy ->
-        // withRootsDialog found the action only through the shortcut registered on the roots list
-        assertEquals(CvsBundle.message("action.name.copy"), copy.templatePresentation.text)
+    fun copyShortcutOnTheRootsList() = withRootsDialog { list, shortcutAction ->
+        // withRootsDialog found the action only through Ctrl+D (Cmd+D) registered on the roots list; what that keystroke
+        // triggers there must copy the selected root.
+        list.selectedIndex = 0
+        val event = TestActionEvent.createTestEvent(shortcutAction)
+        shortcutAction.update(event)
+        assertTrue(event.presentation.isEnabled, "the Ctrl+D action is disabled with a selected root")
+        shortcutAction.actionPerformed(event)
+        assertEquals(2, list.model.size, "the Ctrl+D action did not copy the selected root")
     }
 
     /** Runs [body] on the EDT with the roots list of a CVS Roots dialog holding one root and its Copy action. */
