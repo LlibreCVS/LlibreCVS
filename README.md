@@ -110,7 +110,8 @@ Build from Git Bash with `./gradlew buildPlugin`; the ZIP lands in `build/distri
 
 ## Publishing the source
 
-The public repository is a mirror of the development repository without its development-process files.
+The public repository is a mirror of the development repository without its development-process files and the
+user guide sources (`docs/guide/`).
 `tools/mirror-public.sh` replays the new commits from Git Bash, run inside the development repository:
 
 ```

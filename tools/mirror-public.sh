@@ -26,7 +26,7 @@ SYNC_REF=refs/mirror/public
 HEAD_REF=refs/mirror/public-head
 NEXT_REF=refs/mirror/public-next
 # Paths that never leave the private repository.
-EXCLUDED=(openspec .claude .agents .superpowers CLAUDE.md docs/state.md)
+EXCLUDED=(openspec .claude .agents .superpowers CLAUDE.md docs/state.md docs/guide)
 PATHSPEC=(.)
 for p in "${EXCLUDED[@]}"; do PATHSPEC+=(":(exclude)$p"); done
 

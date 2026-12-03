@@ -99,7 +99,7 @@ case_commits_replayed_filtered() {
 case_private-only_commit_skipped() {
     setup skipped
     pcommit "chore: private files" ".claude/s.json=x" "CLAUDE.md=agent2" "docs/state.md=state" \
-        ".agents/a.md=a" ".superpowers/l.md=l" "openspec/y.md=y"
+        ".agents/a.md=a" ".superpowers/l.md=l" "openspec/y.md=y" "docs/guide/g.html=guide"
     local before; before=$(pubhead)
     local out; out=$(mirror)
     echo "$out"

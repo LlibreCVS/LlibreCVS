@@ -262,6 +262,31 @@ tasks.named<Zip>("buildPlugin") {
     }
 }
 
+// The user guide PDFs, printed from docs/guide/ with headless Edge by docs/guide/print.mjs, which fills in the version.
+// Node.js comes from PATH (Program Files) or -Plibrecvs.node=<node.exe>; never npm or npx (CLAUDE.md "Workstation").
+// docs/guide/ stays in the private repository (tools/mirror-public.sh), so the task runs only there.
+val nodeExecutable = providers.gradleProperty("librecvs.node").orElse("node")
+val userGuideTasks = listOf("en", "ru").map { lang ->
+    tasks.register<Exec>("userGuide${lang.replaceFirstChar { it.uppercase() }}") {
+        group = "documentation"
+        description = "Prints build/distributions/LibreCVS-guide-$lang.pdf from docs/guide/guide-$lang.html."
+        val guide = layout.projectDirectory.dir("docs/guide")
+        val pdf = layout.buildDirectory.file("distributions/LibreCVS-guide-$lang.pdf")
+        val pluginVersion = project.version.toString()
+        inputs.property("version", pluginVersion)
+        inputs.files(guide.file("guide-$lang.html"), guide.file("guide.css"), guide.file("print.mjs"), guide.dir("img"))
+        outputs.file(pdf)
+        doFirst { pdf.get().asFile.parentFile.mkdirs() }
+        executable(nodeExecutable.get())
+        args(guide.file("print.mjs").asFile, guide.file("guide-$lang.html").asFile, pdf.get().asFile, pluginVersion)
+    }
+}
+tasks.register("userGuide") {
+    group = "documentation"
+    description = "Prints the English and Russian user guide PDFs into build/distributions."
+    dependsOn(userGuideTasks)
+}
+
 tasks.test {
     useJUnitPlatform()
     // PackagingTest compares the repository file with the loaded plugin.
