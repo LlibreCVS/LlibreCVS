@@ -28,16 +28,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
 import org.netbeans.lib.cvsclient.command.log.LogInformation
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.time.Duration.Companion.seconds
 
 /** Told when a remembered branch list was loaded, changed or failed to load. */
 fun interface BranchListListener {
@@ -250,12 +249,17 @@ class BranchListService(
         publish()
     }
 
-    /** Waits until every requested load has finished (test hook). */
+    /**
+     * Waits until every requested load has finished, at most 60 seconds per round (test hook). A plain wait on the
+     * jobs' completion, not kotlinx `runBlocking`, which 2026.1 and 2026.2 cannot resolve (verify-plugin-runblocking).
+     */
     fun awaitLoad() {
         while (true) {
             val jobs = synchronized(lock) { pending.toList() }
             if (jobs.isEmpty()) return
-            runBlocking { withTimeout(60.seconds) { jobs.joinAll() } }
+            val finished = CountDownLatch(jobs.size)
+            jobs.forEach { it.invokeOnCompletion { finished.countDown() } }
+            if (!finished.await(60, TimeUnit.SECONDS)) throw TimeoutException("CVS branch loads did not finish in 60 seconds")
             synchronized(lock) { pending.removeAll { it.isCompleted } }
         }
     }

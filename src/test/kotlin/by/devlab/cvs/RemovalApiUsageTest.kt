@@ -110,6 +110,19 @@ class RemovalApiUsageTest {
         )
     }
 
+    @Test
+    @DisplayName("No class calls the coroutine runBlocking builder")
+    fun noClassCallsTheCoroutineRunBlockingBuilder() {
+        assertNoUses(RUN_BLOCKING)
+    }
+
+    @Test
+    @DisplayName("The scan finds a planted runBlocking call")
+    fun theScanFindsAPlantedRunBlockingCall() {
+        val fixture = classFiles(codeSource(RemovalApiFixture::class.java)).filterKeys { it.startsWith(FIXTURE_PREFIX) }
+        assertEquals(listOf("$FIXTURE_PREFIX.class"), offenders(fixture, RUN_BLOCKING))
+    }
+
     private fun assertNoUses(vararg forbidden: Forbidden) {
         val classes = pluginClassFiles()
         assertTrue(
@@ -195,6 +208,14 @@ class RemovalApiUsageTest {
         override val label get() = "call ${owner?.let { "$it." } ?: ""}$name$descriptorPrefix"
     }
 
+    /**
+     * A call of any method of [owner] whose name starts with [namePrefix] (a `CONSTANT_Methodref` or
+     * `CONSTANT_InterfaceMethodref`), whatever its descriptor: catches every overload and compiled variant.
+     */
+    data class CallPrefix(val owner: String, val namePrefix: String) : Forbidden {
+        override val label get() = "call $owner.$namePrefix*"
+    }
+
     /** A declared method: a `method_info` of the class named [name] with exactly [descriptor]. */
     data class DeclaredMethod(val name: String, val descriptor: String) : Forbidden {
         override val label get() = "declared method $name$descriptor"
@@ -226,9 +247,15 @@ class RemovalApiUsageTest {
             SIMPLE_LIST_CELL_RENDERER_CREATE, GET_HELP_ID, SERVICE_MANAGER,
         )
 
+        /**
+         * kotlinx `runBlocking`: compiled against the coroutines library of 2026.3 it calls `runBlockingK`, which the
+         * coroutines library of 2026.1 and 2026.2 lacks (verify-plugin-runblocking).
+         */
+        val RUN_BLOCKING = CallPrefix("kotlinx/coroutines/BuildersKt", "runBlocking")
+
         /** Every use no plugin class may make; follow-up changes add theirs. */
         val FORBIDDEN: List<Forbidden> =
-            listOf(VCS_CONTEXT, VCS_CONTEXT_FACTORY_SERVICE, DO_CHECKOUT) + UI_AND_SERVICE_LOOKUP
+            listOf(VCS_CONTEXT, VCS_CONTEXT_FACTORY_SERVICE, DO_CHECKOUT) + UI_AND_SERVICE_LOOKUP + RUN_BLOCKING
 
         /** The [FORBIDDEN] entries that a class file uses. */
         fun forbiddenIn(classFile: ByteArray): Set<Forbidden> {
@@ -241,6 +268,7 @@ class RemovalApiUsageTest {
                         call.name == entry.name && call.descriptor.startsWith(entry.descriptorPrefix) &&
                             (entry.owner == null || call.owner == entry.owner)
                     }
+                    is CallPrefix -> contents.calls.any { it.owner == entry.owner && it.name.startsWith(entry.namePrefix) }
                     is DeclaredMethod ->
                         contents.methods.any { it.name == entry.name && it.descriptor == entry.descriptor }
                 }

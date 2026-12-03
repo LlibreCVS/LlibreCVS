@@ -18,10 +18,12 @@ import com.intellij.ui.ToolbarDecorator
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JList
+import kotlinx.coroutines.runBlocking
 
 /**
  * Plants one use of every UI and service-lookup API that `RemovalApiUsageTest` forbids, so that its test "The scan
- * finds every planted use" can prove each entry able to match. Never instantiated or called: only its class files are
+ * finds every planted use" can prove each entry able to match, and one kotlinx `runBlocking` call for its test "The
+ * scan finds a planted runBlocking call". Never instantiated or called: only its class files are
  * read from the test output.
  */
 internal object RemovalApiFixture {
@@ -45,6 +47,8 @@ internal object RemovalApiFixture {
     }
 
     fun service(): Project? = ServiceManager.getService(Project::class.java)
+
+    fun blocking(): Int = runBlocking { 1 }
 
     class Wizard(project: Project) : AbstractWizard<StepAdapter>("planted", project) {
         override fun getHelpID(): String? = null
