@@ -8,6 +8,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProgressIndicator
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
@@ -23,11 +24,10 @@ class BranchOperations(private val project: Project) {
 
     private val running = AtomicBoolean()
 
-    /** Whether the last task queued as a branch operation can be cancelled. */
+    /** Whether the last task queued as a branch operation can be cancelled; null before the first one. */
     @get:TestOnly
     @Volatile
-    internal var lastCancellable: Boolean = false
-        private set
+    internal var lastCancellable: Boolean? = null
 
     /** Whether a branch operation is running. */
     val isRunning: Boolean get() = running.get()
@@ -112,3 +112,9 @@ class BranchOperations(private val project: Project) {
         fun getInstance(project: Project): BranchOperations = project.service()
     }
 }
+
+/**
+ * Whether the progress of the operation running on this thread was cancelled: a cancel during a branch operation's
+ * preparation skips its questions (cancellable-branch-operations decision 16).
+ */
+internal fun isCancelled(): Boolean = ProgressManager.getInstance().progressIndicator?.isCanceled == true

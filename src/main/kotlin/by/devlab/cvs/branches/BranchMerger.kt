@@ -63,7 +63,8 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
         val files = LocalChanges.files(project, steps.filter { it.skip == null }.map { it.root })
         val changes = steps.filter { it.skip == null && files[it.root].orEmpty().isNotEmpty() }
             .associate { it.name to files[it.root].orEmpty().size }
-        if (changes.isNotEmpty() && !prompts.confirmMerge(project, source.text, changes)) return null
+        // After a cancel during the preparation nothing is asked: the loop ends in the cancel report (decision 16).
+        if (changes.isNotEmpty() && !isCancelled() && !prompts.confirmMerge(project, source.text, changes)) return null
         val merged = ArrayList<String>()
         var conflicts = Conflicts()
         val failed = ArrayList<Pair<String, String>>()
@@ -132,7 +133,13 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
             } catch (e: ProcessCanceledException) {
                 // A cancelled update may have merged part of the files: they are tracked like after a failed one
                 // (cancellable-branch-operations decision 7), then the cancel ends the merge.
-                recordChanged(root, record)
+                try {
+                    recordChanged(root, record)
+                } catch (x: Exception) {
+                    // A failed record must not turn the cancel into the root's failure.
+                    if (x is ControlFlowException) throw x
+                    e.addSuppressed(x)
+                }
                 throw e
             }
             // Also after a failed update, which may have merged part of the files: they are tracked all the same.

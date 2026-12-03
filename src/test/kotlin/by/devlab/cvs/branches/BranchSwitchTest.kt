@@ -8,6 +8,7 @@ import com.intellij.cvsSupport2.CvsVcs2
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.notification.Notification
 import com.intellij.notification.Notifications
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.util.Disposer
@@ -17,6 +18,7 @@ import com.intellij.openapi.vcs.AbstractVcsHelper
 import com.intellij.openapi.vcs.impl.AbstractVcsHelperImpl
 import com.intellij.openapi.vcs.merge.MergeDialogCustomizer
 import com.intellij.openapi.vcs.merge.MergeProvider
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vcs.changes.ChangeListManagerImpl
 import com.intellij.openapi.progress.ProcessCanceledException
@@ -759,13 +761,17 @@ class BranchSwitchTest {
     @DisplayName("Switch cancelled before any root")
     fun switchCancelledBeforeAnyRoot() {
         val (a, b) = roots("cancel-before", branches = listOf("BR_RELEASE"))
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
         val filesBefore = session.workingFiles(a) + session.workingFiles(b)
 
-        val (report, _) = notified {
+        val (report, notification) = notified {
             runCancellable(CancellingIndicator.atOnce()) { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
         }
 
         println(report?.text())
+        // Cancelled during the preparation: the question about the edit is not asked.
+        assertEquals(emptyList<String>(), prompts.asked)
+        assertEquals(NotificationType.WARNING, notification.type)
         assertSticky(a, "")
         assertSticky(b, "")
         assertEquals(filesBefore, session.workingFiles(a) + session.workingFiles(b))
@@ -781,7 +787,17 @@ class BranchSwitchTest {
         val (a, b) = cancelledDuringA("cancel-during")
 
         println(cancelledReport.text())
-        assertCancelledInA(a, b)
+        assertSticky(b, "")
+        assertEquals(listOf(a.fileName.toString() to BranchSwitcher.PARTLY_SWITCHED), cancelledReport.cancelled)
+        assertEquals(listOf(b.fileName.toString() to "cancelled"), cancelledReport.skipped)
+        assertEquals(emptyList<String>(), cancelledReport.switched)
+        assertTrue(cancelledReport.failed.isEmpty(), "${cancelledReport.failed}")
+        // The interrupted root is reloaded: the IDE's view of each file matches the disk without another refresh.
+        val fileSystem = LocalFileSystem.getInstance()
+        for (file in session.workingFiles(a)) {
+            val cached = checkNotNull(fileSystem.findFileByNioFile(file)) { "$file unknown to the IDE" }
+            assertEquals(Files.getLastModifiedTime(file).toMillis() to Files.size(file), cached.timeStamp to cached.length, "$file")
+        }
     }
 
     // Review focus: the interrupted root is reloaded from disk, and the re-run finishes it.
@@ -802,19 +818,13 @@ class BranchSwitchTest {
     /** Roots `<prefix>-a` and `<prefix>-b` after a switch to `BR_RELEASE` cancelled on `<prefix>-a`'s first file. */
     private fun cancelledDuringA(prefix: String): Pair<Path, Path> {
         val (a, b) = roots(prefix, branches = listOf("BR_RELEASE"))
+        // A file the switch rewrites with other content, so that a root not reloaded shows a stale size and time.
+        commitAsBob(a, "BR_RELEASE", ONE, "one on the branch, longer\n")
         val (report, _) = notified {
             runCancellable(CancellingIndicator.onFileOf(a)) { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
         }
         cancelledReport = report!!
         return a to b
-    }
-
-    private fun assertCancelledInA(a: Path, b: Path) {
-        assertSticky(b, "")
-        assertEquals(listOf(a.fileName.toString() to "may be partly switched; run the switch again"), cancelledReport.cancelled)
-        assertEquals(listOf(b.fileName.toString() to "cancelled"), cancelledReport.skipped)
-        assertEquals(emptyList<String>(), cancelledReport.switched)
-        assertTrue(cancelledReport.failed.isEmpty(), "${cancelledReport.failed}")
     }
 
     // Review focus: the operation slot is released when the task ends cancelled.
@@ -869,6 +879,8 @@ class BranchSwitchTest {
             "complete merge" to { BranchPopup.perform(project, BranchChoice.CompleteMerge(root), null) },
             "forget merge" to { BranchPopup.perform(project, BranchChoice.ForgetMerge(root), null) },
         ).associate { (name, start) ->
+            // Null unless this start queued a task.
+            operations.lastCancellable = null
             start()
             val flag = operations.lastCancellable
             awaitIdle(operations)

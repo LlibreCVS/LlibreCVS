@@ -301,6 +301,7 @@ class MergeBranchesTest {
         val (a, b) = roots("cancel-before", listOf("BR_FIX"))
         commit(a, "BR_FIX", ONE, "one\nfix\n")
         commit(b, "BR_FIX", ONE, "one\nfix\n")
+        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
         val before = contents(a) to contents(b)
 
         val (report, _) = BranchFixtures.notified(project.get()) {
@@ -308,6 +309,8 @@ class MergeBranchesTest {
         }
 
         println(report?.text())
+        // Cancelled during the preparation: the question about the edit is not asked.
+        assertEquals(emptyList<String>(), prompts.asked)
         assertEquals(before, contents(a) to contents(b))
         for (root in listOf(a, b)) {
             assertNull(MergeService.getInstance(project.get()).unfinished(root), "unfinished merge of $root")
@@ -333,7 +336,7 @@ class MergeBranchesTest {
         assertNull(session.tagOf("${module(b)}/$ONE", "BR_FIX_MERGING_TRUNK"), "no snapshot tag in the root not reached")
         assertNull(session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGED_TRUNK"), "the merge point stays")
         assertEquals(
-            listOf(module(a) to "may be partly merged; finish the merged files and Complete Merge, or roll them back and Forget Merge"),
+            listOf(module(a) to BranchMerger.PARTLY_MERGED),
             cancelledReport.cancelled,
         )
         assertEquals(listOf(module(b) to "cancelled"), cancelledReport.skipped)

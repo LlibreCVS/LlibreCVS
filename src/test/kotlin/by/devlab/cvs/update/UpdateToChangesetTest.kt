@@ -399,7 +399,7 @@ class UpdateToChangesetTest {
         assertEquals(BranchState.TRUNK, BranchState.read(b))
         assertEquals("one, later\n", text(b, ONE))
         assertEquals(
-            listOf(a.fileName.toString() to "may be partly updated; run Update to This Changeset again"),
+            listOf(a.fileName.toString() to BranchSwitcher.PARTLY_UPDATED),
             report!!.cancelled,
         )
         assertEquals(listOf(b.fileName.toString() to "cancelled"), report.skipped)

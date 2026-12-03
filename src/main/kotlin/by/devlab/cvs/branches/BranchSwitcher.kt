@@ -191,10 +191,11 @@ class BranchSwitcher internal constructor(
     fun switch(target: SwitchTarget, roots: List<Path>): BranchReport? {
         val planned = plan(target, roots)
         // A branch on part of a root is confirmed first (design decision 20); Back to Trunk is not affected.
-        val steps = if (target is SwitchTarget.Branch) confirmPartial(target.name, planned) ?: return null else planned
+        // After a cancel during the preparation nothing is asked: the updates end in the cancel report (decision 16).
+        val steps = if (target is SwitchTarget.Branch && !isCancelled()) confirmPartial(target.name, planned) ?: return null else planned
         // Uncommitted changes are confirmed before anything changes (design decision 8); without any, nothing is asked.
         val changes = uncommittedChanges(steps.filter { it.skip == null })
-        val choice = if (changes.isEmpty()) SwitchChoice.SWITCH else prompts.confirmSwitch(project, target.verb, target.text, changes)
+        val choice = if (changes.isEmpty() || isCancelled()) SwitchChoice.SWITCH else prompts.confirmSwitch(project, target.verb, target.text, changes)
         if (choice == SwitchChoice.CANCEL) return null
         val switched = ArrayList<String>()
         val updated = ArrayList<Path>()
@@ -263,7 +264,7 @@ class BranchSwitcher internal constructor(
 
     /** What the report says of a root whose update a cancel interrupted (cancellable-branch-operations decision 9). */
     private fun cancelText(target: SwitchTarget): String =
-        if (target is SwitchTarget.Date) "may be partly updated; run Update to This Changeset again" else "may be partly switched; run the switch again"
+        if (target is SwitchTarget.Date) PARTLY_UPDATED else PARTLY_SWITCHED
 
     /**
      * The working-copy roots that hold the [updated] paths of an update to a date, each once: a root itself, a folder's
@@ -379,6 +380,12 @@ class BranchSwitcher internal constructor(
         BranchStateService.getInstance(project).rootFor(path.toAbsolutePath().normalize().toString())?.path
 
     companion object {
+        /** The report of a root a cancel interrupted during a switch or Back to Trunk (cancellable-branch-operations decision 9). */
+        const val PARTLY_SWITCHED = "may be partly switched; run the switch again"
+
+        /** The report of a root a cancel interrupted during Update to This Changeset (decision 9). */
+        const val PARTLY_UPDATED = "may be partly updated; run Update to This Changeset again"
+
         /** Why a root that a branch covers only in part was skipped (design decision 20). */
         const val PARTIAL = "branch covers only part of the root"
 
