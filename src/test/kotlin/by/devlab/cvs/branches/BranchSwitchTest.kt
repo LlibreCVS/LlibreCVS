@@ -7,6 +7,7 @@ import by.devlab.cvs.branches.BranchFixtures.refreshed
 import com.intellij.cvsSupport2.CvsVcs2
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.notification.Notification
+import com.intellij.notification.Notifications
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.util.Disposer
@@ -19,6 +20,7 @@ import com.intellij.openapi.vcs.merge.MergeProvider
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vcs.changes.ChangeListManagerImpl
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.changes.shelf.ShelveChangesManager
 import com.intellij.testFramework.replaceService
@@ -813,6 +815,42 @@ class BranchSwitchTest {
         assertEquals(listOf(b.fileName.toString() to "cancelled"), cancelledReport.skipped)
         assertEquals(emptyList<String>(), cancelledReport.switched)
         assertTrue(cancelledReport.failed.isEmpty(), "${cancelledReport.failed}")
+    }
+
+    // Review focus: the operation slot is released when the task ends cancelled.
+    @Test
+    @DisplayName("New operation after a cancel")
+    fun newOperationAfterACancel() {
+        val (a, b) = roots("cancel-slot", branches = listOf("BR_RELEASE"))
+        val operations = BranchOperations.getInstance(project.get())
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        // The question about the edit comes on the task's thread: the user cancels the task's progress there.
+        prompts.onAsk = { checkNotNull(ProgressManager.getInstance().progressIndicator).cancel() }
+        val first = BranchFixtures.notified(project.get()) {
+            switcher().start(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+            awaitIdle(operations)
+        }.second
+        println(shown(first))
+        assertSticky(b, "")
+        prompts.onAsk = {}
+
+        val shown = mutableListOf<Notification>()
+        val disposable = Disposer.newDisposable()
+        try {
+            project.get().messageBus.connect(disposable).subscribe(Notifications.TOPIC, object : Notifications {
+                override fun notify(notification: Notification) {
+                    shown += notification
+                }
+            })
+            switcher().start(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+            awaitIdle(operations)
+        } finally {
+            Disposer.dispose(disposable)
+        }
+
+        assertSticky(a, "BR_RELEASE")
+        assertSticky(b, "BR_RELEASE")
+        assertTrue(shown.none { "${it.title} ${it.content}".contains("already running") }, shown.joinToString { it.content })
     }
 
     @Test
