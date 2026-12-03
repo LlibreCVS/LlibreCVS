@@ -71,7 +71,9 @@ public class BrowserPanel extends JPanel implements DataProvider, CvsTabbedWindo
     TreeUtil.installActions(myTree.getTree());
 
     ActionGroup group = getActionGroup();
-    PopupHandler.installPopupHandler(myTree.getTree(), group, ActionPlaces.CHECKOUT_POPUP, ActionManager.getInstance());
+    // LibreCVS upstream-patch: installPopupMenu; installPopupHandler(JComponent, ActionGroup, String, ActionManager) is
+    // scheduled for removal and calls the same installer.
+    PopupHandler.installPopupMenu(myTree.getTree(), group, ActionPlaces.CHECKOUT_POPUP);
   }
 
   public ActionGroup getActionGroup() {

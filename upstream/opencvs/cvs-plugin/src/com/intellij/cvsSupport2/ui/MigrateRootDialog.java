@@ -58,7 +58,9 @@ public class MigrateRootDialog extends DialogWrapper {
       }
     };
     descriptor.setRoots(ProjectRootManager.getInstance(project).getContentRootsFromAllModules());
-    myDirectoryField.addBrowseFolderListener(CvsBundle.message("dialog.title.select.directory.to.migrate"), "", project, descriptor);
+    // LibreCVS upstream-patch: the title goes through the descriptor (withTitle returns the same descriptor, kept for the
+    // file completion below); the title/description overload is scheduled for removal (the description was empty).
+    myDirectoryField.addBrowseFolderListener(project, descriptor.withTitle(CvsBundle.message("dialog.title.select.directory.to.migrate")));
     FileChooserFactory.getInstance().installFileCompletion(myDirectoryField.getChildComponent(), descriptor, true, getDisposable());
     myDirectoryField.getTextField().getDocument().addDocumentListener(new DocumentListener() {
       @Override

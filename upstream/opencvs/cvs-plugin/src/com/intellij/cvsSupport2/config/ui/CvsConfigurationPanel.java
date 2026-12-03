@@ -68,7 +68,9 @@ public class CvsConfigurationPanel {
 
   public static void addBrowseHandler(Project project, final TextFieldWithBrowseButton field, final String title) {
     final FileChooserDescriptor descriptor = FileChooserDescriptorFactory.createSingleFileNoJarsDescriptor();
-    field.addBrowseFolderListener(title, null, project, descriptor, new TextComponentAccessor<JTextField>() {
+    // LibreCVS upstream-patch: the title goes through the descriptor; the title/description overload is scheduled for
+    // removal (the description was null).
+    field.addBrowseFolderListener(project, descriptor.withTitle(title), new TextComponentAccessor<JTextField>() {
       @Override
       public String getText(JTextField textField) {
         String text = textField.getText();
