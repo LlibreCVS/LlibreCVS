@@ -5,17 +5,19 @@ import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import java.time.Instant
 
 /**
- * The CVS join of one file of a trunk changeset (single-changeset-merge design decision 5): R is the changeset's
- * revision, P is R with its last number decreased by one.
+ * The CVS join of one file of a changeset (single-changeset-merge design decision 5, branch-changeset-merge design
+ * decisions 3 and 4): R is the changeset's revision, P the revision before it.
  *
- * | File in the changeset | Merge | Undo |
- * |---|---|---|
- * | changed (R alive, P exists) | `-j P -j R` | `-j R -j P` |
- * | added (R is `1.1` or `1.1.1.1`, alive) | `-j R` | `-j R -j HEAD:<R time - 1 s, UTC>` |
- * | removed (R dead) | `-j P -j R` | `-j R -j P` |
- * | revived after a removal (R alive, P dead) | `-j P -j R` | `-j R -j P` |
+ * | File in the changeset | P | Merge | Undo |
+ * |---|---|---|---|
+ * | changed on the trunk or a vendor branch (R alive, P exists) | R with its last number less one | `-j P -j R` | `-j R -j P` |
+ * | added on the trunk (R is `1.1` or `1.1.1.1`, alive) | none | `-j R` | `-j R -j HEAD:<R time - 1 s, UTC>` |
+ * | removed (R dead) | as for a change | `-j P -j R` | `-j R -j P` |
+ * | revived after a removal (R alive, P dead) | as for a change | `-j P -j R` | `-j R -j P` |
+ * | changed on a branch, `x.y.b.n` with n > 1 | `x.y.b.(n-1)` | `-j P -j R` | `-j R -j P` |
+ * | first on a branch, `x.y.b.1` (changed, removed, or added on the branch with a dead `x.y`) | the branch point `x.y` | `-j P -j R` | `-j R -j P` |
  *
- * A revision `n.1` with n > 1 has no derivable P and is skipped.
+ * A trunk revision `n.1` with n > 1 has no derivable P and is skipped.
  */
 object ChangesetJoins {
 
@@ -53,11 +55,18 @@ object ChangesetJoins {
     /** Whether [number] is a file's first revision: `1.1`, or the first vendor import `1.1.1.1`. */
     private fun isFirst(number: String): Boolean = number == "1.1" || number == "1.1.1.1"
 
-    /** [number] with its last part decreased by one, or null when that part is 1 or the number is malformed. */
+    /**
+     * The revision before [number]: its last part decreased by one, or for the first revision on a branch (`x.y.b.1`,
+     * not a vendor revision `1.1.1.n`) the branch point `x.y`; null for a trunk `n.1` or a malformed number.
+     */
     private fun previous(number: String): String? {
         val parts = number.split('.')
         val last = parts.last().toIntOrNull() ?: return null
-        if (last <= 1) return null
-        return (parts.dropLast(1) + (last - 1).toString()).joinToString(".")
+        if (last > 1) return (parts.dropLast(1) + (last - 1).toString()).joinToString(".")
+        val onBranch = parts.size > 2 && parts.size % 2 == 0 && !isVendor(parts)
+        return if (onBranch) parts.dropLast(2).joinToString(".") else null
     }
+
+    /** Whether [parts] number a revision on the vendor branch `1.1.1`. */
+    private fun isVendor(parts: List<String>): Boolean = parts.size == 4 && parts.take(3) == listOf("1", "1", "1")
 }
