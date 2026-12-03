@@ -95,7 +95,8 @@ class BranchPopupModel(val entries: List<Entry>, val loading: List<Path>) {
             val toLoad = roots.map { it.path }.filter { path ->
                 service.list(path) == null && !service.isLoading(path) && (opening || service.error(path) == null)
             }
-            if (toLoad.isNotEmpty()) service.load(toLoad)
+            // The popup shows a failure of a load it started itself; only a refresh the user chose is notified.
+            if (toLoad.isNotEmpty()) service.load(toLoad, notify = false)
             val loading = roots.map { it.path }.filter { service.isLoading(it) }
             val lists = roots.associate { it.path to service.list(it.path) }
             // While a branch operation or another background VCS operation of the IDE runs, only Refresh Branch List can be
@@ -187,15 +188,16 @@ class BranchPopupModel(val entries: List<Entry>, val loading: List<Path>) {
         }
 
         /**
-         * "Loading branches…" while [root]'s list loads, or why its load failed when it has no list: the error's first
-         * line only (design decision 22).
+         * "Loading branches…" while [root]'s list loads, or why its last load failed, by the error's first line only
+         * (design decision 22): "Cannot load branches" without a list, "Last refresh failed" when the old list is kept.
          */
         private fun statusEntries(service: BranchListService, root: Path, loading: Boolean, listed: Boolean): List<Entry> {
-            val error = service.error(root)?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
+            val error = BranchListService.firstLine(service.error(root))
             return when {
                 loading -> listOf(Item(LOADING, null, enabled = false))
-                !listed && error != null -> listOf(Item("Cannot load branches: $error", null, enabled = false))
-                else -> emptyList()
+                error == null -> emptyList()
+                listed -> listOf(Item("Last refresh failed: $error", null, enabled = false))
+                else -> listOf(Item("Cannot load branches: $error", null, enabled = false))
             }
         }
     }

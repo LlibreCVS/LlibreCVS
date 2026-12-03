@@ -79,7 +79,7 @@ object BranchPopup {
     internal fun perform(project: Project, choice: BranchChoice, component: Component?) {
         when (choice) {
             is BranchChoice.Refresh -> {
-                BranchListService.getInstance(project).load(choice.roots)
+                BranchListService.getInstance(project).load(choice.roots, notify = true)
                 // A new popup shows "Loading branches…" and reopens itself with the new lists (design decision 16).
                 ApplicationManager.getApplication().invokeLater({ show(project, component, opening = false) }, project.disposed)
             }

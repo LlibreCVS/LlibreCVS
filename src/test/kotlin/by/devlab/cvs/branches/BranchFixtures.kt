@@ -76,9 +76,11 @@ object BranchFixtures {
             awaitRefresh()
         }
 
-    /** Points every `CVS/Root` of [root] at a closed local port, with a password for it so that no login is asked. */
-    fun unreachable(root: Path) {
-        val port = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { it.localPort }
+    /**
+     * Points every `CVS/Root` of [root] at a local [port] (by default a closed one), with a password for it so that no
+     * login is asked.
+     */
+    fun unreachable(root: Path, port: Int = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { it.localPort }) {
         val cvsRoot = ":pserver:alice@127.0.0.1:$port/cvsroot"
         Files.walk(root).use { paths ->
             paths.filter { it.fileName.toString() == "Root" && it.parent.fileName.toString() == "CVS" }

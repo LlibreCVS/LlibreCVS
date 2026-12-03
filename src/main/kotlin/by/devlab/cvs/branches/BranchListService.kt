@@ -2,6 +2,8 @@ package by.devlab.cvs.branches
 
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.cvsSupport2.cvsoperations.cvsLog.LogOperation
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.Service
@@ -11,17 +13,31 @@ import com.intellij.openapi.components.StoragePathMacros
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.progress.coroutineToIndicator
 import com.intellij.openapi.project.Project
-import com.intellij.util.concurrency.AppExecutorUtil
+import com.intellij.openapi.util.text.StringUtil
+import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.messages.Topic
 import com.intellij.util.xmlb.annotations.Attribute
 import com.intellij.util.xmlb.annotations.Tag
 import com.intellij.util.xmlb.annotations.XCollection
 import com.intellij.vcsUtil.VcsUtil
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import org.netbeans.lib.cvsclient.command.log.LogInformation
 import java.nio.file.Path
-import java.util.concurrent.Future
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.seconds
 
 /** Told when a remembered branch list was loaded, changed or failed to load. */
 fun interface BranchListListener {
@@ -30,12 +46,15 @@ fun interface BranchListListener {
 
 /**
  * The remembered branch list of every CVS root of a project (design decisions 4, 5, 13, 18): kept in the workspace
- * file, loaded from the server only on request ([load]) with a header-only `log` over the root, in the background.
- * Reading a list never contacts the server.
+ * file, loaded from the server only on request ([load]) with a header-only `log` over the root, in a cancellable
+ * background task of the service's [scope], which ends with the project. Reading a list never contacts the server.
  */
 @Service(Service.Level.PROJECT)
 @State(name = "LibreCVS.BranchLists", storages = [Storage(StoragePathMacros.WORKSPACE_FILE)])
-class BranchListService(private val project: Project) : PersistentStateComponent<BranchListService.ListsState>, Disposable {
+class BranchListService(
+    private val project: Project,
+    private val scope: CoroutineScope,
+) : PersistentStateComponent<BranchListService.ListsState>, Disposable {
 
     /**
      * A root's remembered [branches], sorted, and when they were loaded from the server ([loadedAt], epoch millis);
@@ -107,7 +126,7 @@ class BranchListService(private val project: Project) : PersistentStateComponent
     }
 
     /** One load runs at a time; the roots of a load are loaded one after another. */
-    private val executor = AppExecutorUtil.createBoundedApplicationPoolExecutor("CVS branch lists", 1)
+    private val oneLoad = Mutex()
 
     private val lock = Any()
 
@@ -119,7 +138,7 @@ class BranchListService(private val project: Project) : PersistentStateComponent
     private val errors = HashMap<Path, String>()
 
     /** The loads submitted and not yet finished; guarded by [lock]. */
-    private val pending = ArrayList<Future<*>>()
+    private val pending = ArrayList<Job>()
 
     @Volatile
     private var disposed = false
@@ -136,31 +155,60 @@ class BranchListService(private val project: Project) : PersistentStateComponent
     /**
      * Loads the lists of [roots] from the server in the background, one root after another; a root whose load is
      * already requested is not requested again. Each finished root is published on [TOPIC]; a failed one keeps its
-     * previous list and records the error.
+     * previous list and records the error. The load shows its progress as a cancellable background task and stops
+     * when the project closes; a stopped load records no error. When [notify] (a refresh the user chose), roots whose
+     * load failed are named in one warning notification.
      */
-    fun load(roots: Collection<Path>) {
+    fun load(roots: Collection<Path>, notify: Boolean = true) {
         if (disposed) return
         val requested = synchronized(lock) {
             roots.map(::key).distinct().filter { loading.add(it) }.onEach { errors.remove(it) }
         }
         if (requested.isEmpty()) return
-        val future = executor.submit {
-            var next = 0
+        val started = AtomicBoolean()
+        var next = 0
+        val job = scope.launch(Dispatchers.IO) {
+            started.set(true)
             try {
-                while (next < requested.size && !disposed && !project.isDisposed) {
-                    // loadRoot ends its own root's loading, also when it throws.
-                    loadRoot(requested[next++])
+                oneLoad.withLock {
+                    withBackgroundProgress(project, TITLE, cancellable = true) {
+                        while (next < requested.size && !project.isDisposed) {
+                            val root = requested[next++]
+                            // loadRoot ends its own root's loading, also when it throws.
+                            coroutineToIndicator { _ -> loadRoot(root) }
+                        }
+                    }
                 }
             } finally {
                 // Roots not reached (a cancel, a disposed project) are no longer loading.
                 synchronized(lock) { loading.removeAll(requested.subList(next, requested.size).toSet()) }
+                publish()
             }
+            if (notify) notifyFailures(requested)
+        }
+        // A load cancelled before it started (the project closing) leaves no root loading.
+        job.invokeOnCompletion {
+            if (!started.get()) synchronized(lock) { loading.removeAll(requested.toSet()) }
         }
         synchronized(lock) {
-            pending.removeAll { it.isDone }
-            pending += future
+            pending.removeAll { it.isCompleted }
+            pending += job
         }
         publish()
+    }
+
+    /** One warning notification naming each of [roots] whose last load failed, by the error's first line. */
+    private fun notifyFailures(roots: List<Path>) {
+        val failed = synchronized(lock) { roots.mapNotNull { root -> errors[root]?.let { root to it } } }
+        if (failed.isEmpty() || disposed || project.isDisposed) return
+        val text = failed.joinToString("\n") { (root, error) -> "${root.fileName}: ${firstLine(error)}" }
+        NotificationGroupManager.getInstance().getNotificationGroup("LibreCVS")
+            .createNotification(
+                "Cannot refresh the CVS branch list",
+                StringUtil.escapeXmlEntities(text).replace("\n", "<br>"),
+                NotificationType.WARNING,
+            )
+            .notify(project)
     }
 
     /** Drops the counts of [branch] in [root]'s list: it covers the whole root until the next load (design decision 24). */
@@ -205,10 +253,10 @@ class BranchListService(private val project: Project) : PersistentStateComponent
     /** Waits until every requested load has finished (test hook). */
     fun awaitLoad() {
         while (true) {
-            val futures = synchronized(lock) { pending.toList() }
-            if (futures.isEmpty()) return
-            futures.forEach { it.get(60, TimeUnit.SECONDS) }
-            synchronized(lock) { pending.removeAll { it.isDone } }
+            val jobs = synchronized(lock) { pending.toList() }
+            if (jobs.isEmpty()) return
+            runBlocking { withTimeout(60.seconds) { jobs.joinAll() } }
+            synchronized(lock) { pending.removeAll { it.isCompleted } }
         }
     }
 
@@ -240,6 +288,8 @@ class BranchListService(private val project: Project) : PersistentStateComponent
         } catch (e: Exception) {
             // A cancel or another control-flow exception ends the load; it is not the root's error (decision 22).
             if (e is ControlFlowException) throw e
+            // A cancel can also surface as the error of the interrupted connection.
+            if (ProgressManager.getInstance().progressIndicator?.isCanceled == true) throw ProcessCanceledException(e)
             LOG.warn("Cannot load the CVS branches of $root", e)
             synchronized(lock) { errors[root] = e.message ?: e.toString() }
         } finally {
@@ -288,10 +338,18 @@ class BranchListService(private val project: Project) : PersistentStateComponent
 
     override fun dispose() {
         disposed = true
+        // The platform cancels the scope when the project closes; cancelling here too stops a running load at once.
+        scope.cancel()
     }
 
     companion object {
         private val LOG = logger<BranchListService>()
+
+        /** The title of a load's background task. */
+        const val TITLE = "Loading CVS branches"
+
+        /** The first non-blank line of [error], trimmed, or null without one (design decision 22). */
+        fun firstLine(error: String?): String? = error?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
 
         @Topic.ProjectLevel
         val TOPIC: Topic<BranchListListener> = Topic(BranchListListener::class.java, Topic.BroadcastDirection.NONE)

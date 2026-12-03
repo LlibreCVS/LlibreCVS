@@ -2,6 +2,7 @@ package by.devlab.cvs.branches
 
 import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.TestData
+import com.intellij.notification.NotificationType
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.junit5.fixture.tempPathFixture
@@ -10,11 +11,17 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Path
+import java.time.Duration
 
 /**
  * Capability cvs-branches, requirement "List the branches" (design decision 16): the list is loaded the way the
@@ -61,7 +68,7 @@ class BranchListTest {
     fun listKeptAcrossRestarts() {
         val root = temp.get().resolve("module-a")
         val backslash = Path.of(root.toString().replace('/', '\\'))
-        val service = BranchListService(project.get())
+        val service = BranchListService(project.get(), CoroutineScope(SupervisorJob()))
         service.set(
             backslash, listOf("BR_RELEASE", "BR_FIX", "BR_OLD"), 1_700_000_000_000L, files = 5,
             coverage = mapOf("BR_FIX" to 2, "BR_RELEASE" to 5, "BR_OLD" to 3),
@@ -70,7 +77,7 @@ class BranchListTest {
 
         val stored = XmlSerializer.serialize(service.state)
         println("stored state: ${com.intellij.openapi.util.JDOMUtil.write(stored)}")
-        val restarted = BranchListService(project.get())
+        val restarted = BranchListService(project.get(), CoroutineScope(SupervisorJob()))
         restarted.loadState(XmlSerializer.deserialize(stored, BranchListService.ListsState::class.java))
 
         val list = restarted.list(Path.of(root.toString().replace('\\', '/')))
@@ -89,7 +96,7 @@ class BranchListTest {
     @DisplayName("Removed branch leaves the remembered list")
     fun removedBranchLeavesTheRememberedList() {
         val root = temp.get().resolve("module-a")
-        val service = BranchListService(project.get())
+        val service = BranchListService(project.get(), CoroutineScope(SupervisorJob()))
         service.set(
             root, listOf("BR_FIX", "BR_RELEASE"), 1_700_000_000_000L, files = 4,
             coverage = mapOf("BR_FIX" to 2, "BR_RELEASE" to 4), missingDirs = mapOf("BR_FIX" to 1, "BR_RELEASE" to 0),
@@ -144,6 +151,51 @@ class BranchListTest {
         println("list with a plain tag: $branches")
         assertTrue("BR_RELEASE" in branches, "$branches")
         assertFalse("RELEASE_1" in branches, "$branches")
+    }
+
+    @Test
+    @DisplayName("Failed refresh is notified")
+    fun failedRefreshIsNotified() {
+        val root = checkout("refresh-failed")
+        val service = BranchListService.getInstance(project.get())
+        service.set(root, listOf("BR_RELEASE"), 1_700_000_000_000L)
+        BranchFixtures.unreachable(root)
+
+        val (_, notification) = BranchFixtures.notified(project.get()) {
+            service.load(listOf(root))
+            service.awaitLoad()
+        }
+
+        println("notification: ${notification.title} / ${notification.content}")
+        assertEquals(NotificationType.WARNING, notification.type)
+        assertTrue(root.fileName.toString() in notification.content, notification.content)
+        assertTrue(service.error(root)!!.lineSequence().first().trim() in notification.content.replace("<br>", "\n"), notification.content)
+        assertEquals(listOf("BR_RELEASE"), service.list(root)!!.branches)
+        assertEquals(1_700_000_000_000L, service.list(root)!!.loadedAt)
+    }
+
+    @Test
+    @DisplayName("Load stops when the project closes")
+    fun loadStopsWhenTheProjectCloses() {
+        val root = checkout("load-stops")
+        val service = BranchListService.getInstance(project.get())
+        ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { server ->
+            BranchFixtures.unreachable(root, server.localPort)
+            service.load(listOf(root))
+            server.soTimeout = 30_000
+            server.accept().use { socket ->
+                // The login is accepted and the log is never answered: the load waits for the server.
+                val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                while (input.readLine()?.startsWith("END AUTH REQUEST") == false) Unit
+                socket.getOutputStream().apply { write("I LOVE YOU\n".toByteArray(Charsets.US_ASCII)); flush() }
+                // What closing the project does to the service.
+                service.dispose()
+                assertTimeoutPreemptively(Duration.ofSeconds(20)) { service.awaitLoad() }
+            }
+        }
+
+        assertFalse(service.isLoading(root))
+        assertNull(service.error(root))
     }
 
     /** [module] imported with two files and checked out as `alice`, mapped to CVS in the test project. */

@@ -358,6 +358,23 @@ class BranchPopupTest {
         assertFalse(model.render().contains("some.Frame"), model.render())
     }
 
+    @Test
+    @DisplayName("Failed refresh shown with the remembered list")
+    fun failedRefreshShownWithTheRememberedList() {
+        val a = workingCopy(temp.get(), "module-a")
+        mapToCvs(project.get(), a)
+        refreshed(project.get())
+        lists(a to listOf("BR_RELEASE"))
+        BranchListService.getInstance(project.get()).setError(a, "cannot reach the server\n\tat some.Frame(Frame.java:1)")
+
+        val model = BranchPopupModel.build(project.get(), opening = true)
+        println(model.render())
+
+        assertTrue("BR_RELEASE" in branches(model.entries).map { it.text }, model.render())
+        assertTrue(items(model.entries).any { it.text == "Last refresh failed: cannot reach the server" && !it.enabled }, model.render())
+        assertFalse(model.render().contains("some.Frame"), model.render())
+    }
+
     /** Sets the remembered lists of the roots. */
     private fun lists(vararg lists: Pair<Path, List<String>>) {
         val service = BranchListService.getInstance(project.get())
