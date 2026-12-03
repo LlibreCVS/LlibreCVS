@@ -270,6 +270,22 @@ class WorkingCopyRootTest {
         }
     }
 
+    @Test
+    @DisplayName("Subdirectory admin files are read once")
+    fun subdirectoryAdminFilesAreReadOnce() {
+        val top = topWorkingCopy()
+        val a = trackedSubdirectory(top, "a")
+        trackedSubdirectory(a, "b")
+
+        val (roots, reads) = walkCountingReads(listOf(top))
+
+        assertEquals(listOf(normalized(top)), roots)
+        for (file in listOf("Entries", "Entries.Log", "Repository", "Root")) {
+            val count = reads[normalized(a.resolve("CVS/$file"))] ?: 0
+            assertTrue(count <= 1, "CVS/$file of a read $count times")
+        }
+    }
+
     // Review focus: a child that is also a walk container does not make the walk drop its parent's admin data early,
     // and the parent's other tracked children are still recognized.
     @Test
