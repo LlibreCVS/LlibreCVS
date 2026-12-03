@@ -10,6 +10,8 @@ import com.intellij.cvsSupport2.cvsoperations.dateOrRevision.RevisionOrDate
 import by.devlab.cvs.update.ChangesetCutoff
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.diagnostic.ControlFlowException
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.vcs.update.FileGroup
 import com.intellij.openapi.vcs.update.UpdatedFiles
 import com.intellij.vcsUtil.VcsUtil
@@ -103,6 +105,7 @@ data class BranchReport(
     val conflictFiles: List<Path> = emptyList(),
     val binaryConflictFiles: List<Path> = emptyList(),
     val backToTrunk: List<Path> = emptyList(),
+    val cancelled: List<Pair<String, String>> = emptyList(),
 ) {
     /** The next steps the notification offers, in this order (notification-actions decisions 6, 11). */
     val actions: List<ReportAction>
@@ -112,14 +115,23 @@ data class BranchReport(
             if (skipped.any { (_, reason) -> reason.startsWith(UNFINISHED_MERGE) }) add(ReportAction.ShowMerge)
         }
 
-    /** One line per kind: `Switched: a, b`, `Skipped: b: already on X`, `Conflicts: a/f`, `Failed: a: error`. */
+    /**
+     * One line per kind: `Switched: a, b`, the notes, `Cancelled: a: may be partly switched…`, `Skipped: b: already on
+     * X`, `Conflicts: a/f`, `Failed: a: error`.
+     */
     fun text(): String = buildList {
         if (switched.isNotEmpty()) add("$switchedLabel: ${switched.joinToString(", ")}")
         addAll(notes)
+        if (cancelled.isNotEmpty()) add("Cancelled: ${cancelled.joinToString("; ") { (root, text) -> "$root: $text" }}")
         if (skipped.isNotEmpty()) add("Skipped: ${skipped.joinToString("; ") { (root, reason) -> "$root: $reason" }}")
         if (conflicts.isNotEmpty()) add("Conflicts: ${conflicts.joinToString(", ")}")
         if (failed.isNotEmpty()) add("Failed: ${failed.joinToString("; ") { (root, error) -> "$root: $error" }}")
     }.joinToString("\n")
+
+    companion object {
+        /** The skip reason of a root a cancelled operation did not reach (cancellable-branch-operations decision 9). */
+        const val CANCELLED = "cancelled"
+    }
 }
 
 /**
@@ -189,25 +201,41 @@ class BranchSwitcher internal constructor(
         var conflicts = Conflicts()
         val failed = ArrayList<Pair<String, String>>()
         val active = steps.filter { it.skip == null }
+        // The roots a cancel left unreached: every active one until the loop has handled it.
+        val reached = HashSet<Step>()
+        var wasCancelled = false
         val updates = {
-            for (step in active) {
-                val result = update(step.root, target, step.name)
-                if (result.error != null) {
-                    failed += step.name to result.error
-                    continue
+            // Caught inside the shelf's restore `finally`, so the restore notes join the cancel report (decision 14).
+            try {
+                for (step in active) {
+                    ProgressManager.checkCanceled()
+                    val result = update(step.root, target, step.name)
+                    reached += step
+                    if (result.error != null) {
+                        failed += step.name to result.error
+                        continue
+                    }
+                    switched += step.name
+                    updated.add(step.root)
+                    conflicts += result.conflicts
                 }
-                switched += step.name
-                updated.add(step.root)
-                conflicts += result.conflicts
+            } catch (_: ProcessCanceledException) {
+                wasCancelled = true
             }
         }
         // Shelve and Switch: the edits are set aside around the updates and brought back (shelve-and-switch decision 13).
-        val notes = if (choice == SwitchChoice.SHELVE_AND_SWITCH) {
-            val outcome = shelf.around(target, active, updates)
-            failed += outcome.failed
-            outcome.notes
-        } else {
-            updates()
+        // A cancel anywhere after the prompts ends in the report (decision 12), also one while shelving.
+        val notes = try {
+            if (choice == SwitchChoice.SHELVE_AND_SWITCH) {
+                val outcome = shelf.around(target, active, updates)
+                failed += outcome.failed
+                outcome.notes
+            } else {
+                updates()
+                emptyList()
+            }
+        } catch (_: ProcessCanceledException) {
+            wasCancelled = true
             emptyList()
         }
         val title = when (target) {
@@ -216,7 +244,9 @@ class BranchSwitcher internal constructor(
             is SwitchTarget.Date -> "Update to ${target.cutoff.localText}"
         }
         val label = if (target is SwitchTarget.Date) "Updated" else "Switched"
-        val skipped = steps.mapNotNull { step -> step.skip?.let { step.name to it } }
+        val skipped = steps.mapNotNull { step ->
+            (step.skip ?: BranchReport.CANCELLED.takeIf { wasCancelled && step !in reached })?.let { step.name to it }
+        }
         val report = BranchReport(
             title, switched, skipped, conflicts.names, failed, switchedLabel = label, notes = notes,
             conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary,

@@ -72,11 +72,17 @@ internal object CvsRunner {
         return errors.joinToString("; ") { error -> error.message?.takeIf { it.isNotBlank() } ?: error.toString() }
     }
 
-    /** Reloads the working copy [root] from disk and marks it dirty for the change list. */
+    /**
+     * Reloads the working copy [root] from disk and marks it dirty for the change list. It runs to the end under a
+     * cancelled indicator, which the VFS checks: a cancelled operation still reloads its interrupted root and reads the
+     * change list (cancellable-branch-operations decisions 6, 7, 12, 15).
+     */
     fun refresh(project: Project, root: Path) {
-        val dir = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(root) ?: return
-        VfsUtil.markDirtyAndRefresh(false, true, true, dir)
-        if (!project.isDisposed) VcsDirtyScopeManager.getInstance(project).dirDirtyRecursively(dir)
+        ProgressManager.getInstance().executeNonCancelableSection {
+            val dir = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(root) ?: return@executeNonCancelableSection
+            VfsUtil.markDirtyAndRefresh(false, true, true, dir)
+            if (!project.isDisposed) VcsDirtyScopeManager.getInstance(project).dirDirtyRecursively(dir)
+        }
     }
 
     /** Opens the branch popup for Show Merge; tests replace it, since a headless test cannot show a popup. */
@@ -84,9 +90,15 @@ internal object CvsRunner {
 
     /** Shows [report] as one notification of the plugin's group (design decision 9). */
     fun notify(project: Project, report: BranchReport) {
+        // Also under the indicator of a cancelled operation, whose report must still be shown (decision 15).
+        ProgressManager.getInstance().executeNonCancelableSection { show(project, report) }
+    }
+
+    private fun show(project: Project, report: BranchReport) {
         val type = when {
             report.failed.isNotEmpty() -> NotificationType.ERROR
-            report.conflicts.isNotEmpty() -> NotificationType.WARNING
+            report.cancelled.isNotEmpty() || report.conflicts.isNotEmpty() ||
+                report.skipped.any { (_, reason) -> reason == BranchReport.CANCELLED } -> NotificationType.WARNING
             else -> NotificationType.INFORMATION
         }
         val notification = NotificationGroupManager.getInstance().getNotificationGroup("LibreCVS")
