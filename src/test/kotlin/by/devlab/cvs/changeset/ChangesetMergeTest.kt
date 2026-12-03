@@ -402,10 +402,9 @@ class ChangesetMergeTest {
         val report = merger().run(changeset(trunk, "the changeset"), Direction.MERGE, listOf(a))!!
 
         println(report.text())
-        val failed = report.failed.single()
-        assertEquals("failedfile-a/$NEW", failed.first)
-        assertTrue(failed.second.isNotBlank(), failed.second)
+        assertEquals(listOf("failedfile-a/$NEW" to ChangesetMerger.inTheWay(NEW)), report.failed)
         assertEquals("local new\n", text(a, NEW))
+        assertFalse(Files.readString(a.resolve("CVS/Entries")).contains("/$NEW/"), "the local file is not scheduled")
         assertEquals(lines(2 to "L2 changeset").lines().drop(1), text(a, ONE).lines().drop(1))
         assertEquals(listOf("failedfile-a"), report.switched)
     }

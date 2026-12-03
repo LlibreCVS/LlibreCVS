@@ -1,6 +1,7 @@
 package by.devlab.cvs.changeset
 
 import by.devlab.cvs.branches.BranchKind
+import by.devlab.cvs.branches.BranchOperations
 import by.devlab.cvs.branches.BranchPrompts
 import by.devlab.cvs.branches.BranchReport
 import by.devlab.cvs.branches.BranchState
@@ -9,6 +10,7 @@ import by.devlab.cvs.branches.Conflicts
 import by.devlab.cvs.branches.CvsRunner
 import by.devlab.cvs.branches.LocalChanges
 import by.devlab.cvs.branches.MixedScan
+import by.devlab.cvs.branches.isCancelled
 import by.devlab.cvs.changeset.ChangesetJoins.Direction
 import by.devlab.cvs.changeset.ChangesetJoins.Join
 import com.intellij.cvsSupport2.CvsUtil
@@ -19,9 +21,11 @@ import com.intellij.cvsSupport2.config.CvsConfiguration
 import com.intellij.cvsSupport2.connections.CvsRootParser
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.cvsSupport2.cvshandlers.CvsUpdatePolicy
+import com.intellij.cvsSupport2.cvsoperations.cvsMessages.CvsMessagesAdapter
 import com.intellij.cvsSupport2.cvsoperations.dateOrRevision.RevisionOrDate
 import com.intellij.cvsSupport2.updateinfo.UpdatedFilesProcessor
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.update.UpdatedFiles
@@ -33,6 +37,8 @@ import org.netbeans.lib.cvsclient.command.KeywordSubstitution
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Merges one committed trunk changeset into the project's CVS working copies, or undoes it there (single-changeset-merge
@@ -95,34 +101,57 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
 
     /**
      * Merges or undoes [changeset] in [roots] on the calling thread (never the UI thread), shows the report and returns
-     * it.
+     * it; null when the user declined the local-changes confirmation (decision 9).
      */
     fun run(changeset: CvsChangeList, direction: Direction, roots: List<Path>): BranchReport? {
         val plans = plan(changeset, direction, roots)
         val active = plans.filter { it.skip == null }
-        val modified = LocalChanges.files(project, active.map { it.root }).values.flatten().toSet()
+        val modified = LocalChanges.files(project, active.map { it.root }).values.flatten().map(::normalized).toSet()
+        // Only the changeset's own files with local changes are confirmed, once, before anything changes.
+        val changes = active.associate { plan -> plan.name to plan.files.count { normalized(it.file) in modified } }.filterValues { it > 0 }
+        // After a cancel during the preparation nothing is asked: the loop ends in the cancel report.
+        if (changes.isNotEmpty() && !isCancelled() && !prompts.confirmMerge(project, subject(changeset, direction), changes)) return null
         val merged = ArrayList<String>()
         var conflicts = Conflicts()
         val failed = ArrayList<Pair<String, String>>()
         val headUpdated = ArrayList<String>()
         val notChanged = ArrayList<String>()
-        for (plan in active) {
-            val result = try {
-                mergeRoot(plan, modified)
-            } finally {
-                CvsRunner.refresh(project, plan.root)
+        // A cancel ends the loop in the report, like a cancelled branch merge: the root it interrupted may be partly
+        // merged, the roots not reached are cancelled.
+        val reached = HashSet<RootPlan>()
+        val cancelled = ArrayList<Pair<String, String>>()
+        var wasCancelled = false
+        var current: RootPlan? = null
+        val joined = AtomicBoolean()
+        try {
+            for (plan in active) {
+                ProgressManager.checkCanceled()
+                current = plan
+                reached += plan
+                joined.set(false)
+                val result = try {
+                    mergeRoot(plan, modified, joined)
+                } finally {
+                    CvsRunner.refresh(project, plan.root)
+                }
+                current = null
+                if (result.rootError != null) {
+                    failed += plan.name to result.rootError
+                    continue
+                }
+                failed += result.failedFiles
+                if (result.applied) merged += plan.name
+                conflicts += result.conflicts
+                headUpdated += result.headUpdated
+                notChanged += result.notChanged
             }
-            if (result.rootError != null) {
-                failed += plan.name to result.rootError
-                continue
-            }
-            failed += result.failedFiles
-            if (result.applied) merged += plan.name
-            conflicts += result.conflicts
-            headUpdated += result.headUpdated
-            notChanged += result.notChanged
+        } catch (_: ProcessCanceledException) {
+            wasCancelled = true
+            current?.let { cancelled += it.name to if (joined.get()) PARTLY_MERGED else NOTHING_MERGED }
         }
-        val skipped = plans.mapNotNull { plan -> plan.skip?.let { plan.name to it } } + plans.flatMap { it.skippedFiles }
+        val skipped = plans.mapNotNull { plan ->
+            (plan.skip ?: BranchReport.CANCELLED.takeIf { wasCancelled && plan !in reached })?.let { plan.name to it }
+        } + active.flatMap { it.skippedFiles }
         val notes = buildList {
             if (headUpdated.isNotEmpty()) add("$ALSO_UPDATED ${headUpdated.joinToString(", ")}")
             notChanged.forEach { add("Not changed: $it") }
@@ -130,10 +159,16 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
         val report = BranchReport(
             title(changeset, direction), merged, skipped, conflicts.names, failed,
             switchedLabel = if (direction == Direction.MERGE) "Merged" else "Undone", notes = notes,
-            conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary,
+            conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary, cancelled = cancelled,
         )
         CvsRunner.notify(project, report)
         return report
+    }
+
+    /** Runs [run] in a background task as the project's branch operation, cancellable (decision 3). */
+    fun start(changeset: CvsChangeList, direction: Direction, roots: List<Path>) {
+        val title = if (direction == Direction.MERGE) "Merging changeset ${changeset.number}" else "Undoing changeset ${changeset.number}"
+        BranchOperations.getInstance(project).queue(title, cancellable = true) { run(changeset, direction, roots) }
     }
 
     /** What one root's joins did. */
@@ -147,10 +182,11 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
     )
 
     /**
-     * Joins each file of [plan] (decisions 3, 6, 10, 16, 17, 18): a first join that did not run fails the root, any
-     * other error fails only its file.
+     * Joins each file of [plan] (decisions 3, 6, 10, 16, 17, 18): a first join in which no CVS command started (an
+     * offline or unreachable root, a failed login) fails the root, any other error fails only its file. [joined] is
+     * set once a join has started.
      */
-    private fun mergeRoot(plan: RootPlan, modified: Set<Path>): RootResult {
+    private fun mergeRoot(plan: RootPlan, modified: Set<Path>, joined: AtomicBoolean): RootResult {
         var applied = false
         var ran = false
         val failedFiles = ArrayList<Pair<String, String>>()
@@ -161,14 +197,21 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
             ProgressManager.checkCanceled()
             ProgressManager.getInstance().progressIndicator?.text2 = step.name
             val before = entry(step.file)
+            // javacvs would overwrite an unversioned local file the join creates; cvs 1.11 refuses (decision 19).
+            if (before == null && Files.exists(step.file)) {
+                failedFiles += step.name to inTheWay(step.file.fileName.toString())
+                continue
+            }
             val messages = ArrayList<String>()
             val updated = UpdatedFiles.create().also { CvsUpdatePolicy.fillGroups(it) }
+            val started = AtomicInteger()
+            joined.set(true)
             val error = try {
-                join(step, updated, messages)
+                join(step, updated, messages, started)
             } finally {
                 restoreOptions(step.file, before)
             }
-            if (error == CvsRunner.DID_NOT_RUN && !ran) return RootResult(rootError = error)
+            if (error != null && started.get() == 0 && !ran) return RootResult(rootError = error)
             ran = true
             if (error != null) {
                 failedFiles += step.name to error
@@ -188,7 +231,7 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
             if (!changed) {
                 notChanged += "${step.name}: ${messages.joinToString("; ").ifEmpty { ALREADY_CONTAINS }}"
                 // `update -kk` re-fetched the file with compressed keywords: fetch it again with its own option.
-                if (step.file.toAbsolutePath().normalize() !in modified && after != null && Files.isRegularFile(step.file)) {
+                if (normalized(step.file) !in modified && after != null && Files.isRegularFile(step.file)) {
                     reexpand(step.file)
                 }
             }
@@ -196,12 +239,21 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
         return RootResult(null, applied, failedFiles, conflicts, headUpdated, notChanged)
     }
 
-    /** `update -kk -j a [-j b]` of the one file of [step] (decision 3); the CVS error, or null. */
-    private fun join(step: FileStep, updated: UpdatedFiles, messages: MutableList<String>): String? {
+    /**
+     * `update -kk -j a [-j b]` of the one file of [step] (decision 3); the CVS error, or null. [started] counts the CVS
+     * commands that started.
+     */
+    private fun join(step: FileStep, updated: UpdatedFiles, messages: MutableList<String>, started: AtomicInteger): String? {
         val readOnly = CvsConfiguration.getInstance(project).MAKE_NEW_FILES_READONLY
         val settings = FileUpdateSettings(step.join.first, step.join.second, KeywordSubstitution.KEYWORD_COMPRESSION, readOnly)
         val handler = CommandCvsHandler.createUpdateHandler(arrayOf(VcsUtil.getFilePath(step.file.toFile(), false)), settings, project, updated)
         handler.addCvsListener(UpdatedFilesProcessor(updated))
+        handler.addCvsListener(object : CvsMessagesAdapter() {
+            // OpenCVS fires it once per command, after the login.
+            override fun commandStarted(command: String) {
+                started.incrementAndGet()
+            }
+        })
         // Only CVS's own lines: the tagged-text (MT) lines of a file update are not messages.
         return CvsRunner.run(project, handler, onMessage = { line -> line.trim().takeUnless { TAGGED_TEXT.matches(it) }?.let { messages += it } })
     }
@@ -284,12 +336,29 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
         const val ALREADY_CONTAINS = "already contains the changeset"
         const val ALSO_UPDATED = "Also updated to the head of its branch:"
 
+        /** The report of a root a cancel interrupted after a join of its files had started (decision 13). */
+        const val PARTLY_MERGED = "may be partly merged"
+
         private const val BINARY = "-kb"
 
         /** A tagged-text line of the CVS protocol (`+updated`, `text U`, `fname a.txt`, `newline`, `-updated`). */
         private val TAGGED_TEXT = Regex("[+-][a-z]+|(text|fname|date|rev)( .*)?|newline")
 
         private val LOG = logger<ChangesetMerger>()
+
+        /** The report of a root a cancel interrupted before a join of its files had started. */
+        const val NOTHING_MERGED = "nothing was merged"
+
+        /** The failure of a file whose join would replace an unversioned local file (decision 19), in CVS's words. */
+        fun inTheWay(name: String): String = "move away $name; it is in the way"
+
+        private fun normalized(path: Path): Path = path.toAbsolutePath().normalize()
+
+        /** What the local-changes confirmation names (decision 9): `changeset <n>`, or its reverse for an undo. */
+        private fun subject(changeset: CvsChangeList, direction: Direction): String = when (direction) {
+            Direction.MERGE -> "changeset ${changeset.number}"
+            Direction.UNDO -> "the reverse of changeset ${changeset.number}"
+        }
 
         /** The report title (decision 13): the changeset's number and its comment's first line. */
         fun title(changeset: CvsChangeList, direction: Direction): String {
