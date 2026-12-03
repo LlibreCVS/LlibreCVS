@@ -28,6 +28,18 @@
       <add-to-group group-id="CommittedChangesToolbar" anchor="after" relative-to-action="LibreCVS.PutOnTag"/>
       <add-to-group group-id="ChangesViewPopupMenu" anchor="after" relative-to-action="LibreCVS.PutOnTag"/>
     </action>
+    <action id="LibreCVS.MergeChangeset" class="by.devlab.cvs.changeset.MergeChangesetAction"
+            text="Merge This Changeset into Current"
+            description="Bring the changes of the selected commit into the working copies, without committing">
+      <add-to-group group-id="CommittedChangesToolbar" anchor="after" relative-to-action="LibreCVS.UpdateToChangeset"/>
+      <add-to-group group-id="ChangesViewPopupMenu" anchor="after" relative-to-action="LibreCVS.UpdateToChangeset"/>
+    </action>
+    <action id="LibreCVS.UndoChangeset" class="by.devlab.cvs.changeset.UndoChangesetAction"
+            text="Undo This Changeset"
+            description="Take the changes of the selected commit out of the working copies, without committing">
+      <add-to-group group-id="CommittedChangesToolbar" anchor="after" relative-to-action="LibreCVS.MergeChangeset"/>
+      <add-to-group group-id="ChangesViewPopupMenu" anchor="after" relative-to-action="LibreCVS.MergeChangeset"/>
+    </action>
     <action id="LibreCVS.BranchWidget" class="by.devlab.cvs.branches.BranchToolbarAction" text="CVS Branch"
             description="The CVS branch, tag or date of the project's working copies">
       <add-to-group group-id="MainToolbarLeft" anchor="before" relative-to-action="MainToolbarGeneralActionsGroup"/>
