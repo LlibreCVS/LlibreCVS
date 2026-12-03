@@ -69,8 +69,19 @@ class BranchStateService(private val project: Project) : Disposable {
     /** The last state recomputation submitted to [stateExecutor]; guarded by [lock]. */
     private var last: Future<*>? = null
 
+    /**
+     * What a root's next scan must do: read the whole working copy again ([full]) or the [dirty] directories, on top
+     * of what its model has not finished (design decision 11).
+     */
+    private class ScanRequest(var full: Boolean = false, val dirty: MutableSet<Path> = LinkedHashSet()) {
+        fun merge(other: ScanRequest) {
+            full = full || other.full
+            dirty.addAll(other.dirty)
+        }
+    }
+
     /** Roots to scan since the last scan started, the pending scan and the last one submitted; guarded by [lock]. */
-    private val scanRequested = LinkedHashSet<Path>()
+    private val scanRequested = LinkedHashMap<Path, ScanRequest>()
     private var scanScheduled: Future<*>? = null
     private var lastScan: Future<*>? = null
 
@@ -88,6 +99,9 @@ class BranchStateService(private val project: Project) : Disposable {
 
     @Volatile
     private var cache: List<Root> = emptyList()
+
+    /** The mixed model of each scanned root (design decision 9). Used on [scanExecutor] only. */
+    private val models = HashMap<Path, MixedModel>()
 
     /** The root directories found at the last discovery, or null before the first one. Used on [stateExecutor] only. */
     private var rootPaths: List<Path>? = null
@@ -136,7 +150,7 @@ class BranchStateService(private val project: Project) : Disposable {
     /** Schedules the scan held back by a CVS command, if roots wait for it. */
     private fun resumeScans() {
         synchronized(lock) {
-            requestScan(emptyList())
+            requestScan(emptyMap())
         }
     }
 
@@ -285,11 +299,11 @@ class BranchStateService(private val project: Project) : Disposable {
         }
     }
 
-    /** Schedules a mixed scan of the roots at [roots] and of the roots still waiting for one. */
-    private fun requestScan(roots: Collection<Path>) {
+    /** Schedules a mixed scan of the roots in [requests] and of the roots still waiting for one. */
+    private fun requestScan(requests: Map<Path, ScanRequest>) {
         if (disposed) return
         synchronized(lock) {
-            scanRequested += roots
+            for ((root, request) in requests) scanRequested.getOrPut(root) { ScanRequest() }.merge(request)
             if (scanScheduled == null && scanRequested.isNotEmpty()) {
                 val future = scanExecutor.schedule(::scan, DEBOUNCE_MILLIS, TimeUnit.MILLISECONDS)
                 scanScheduled = future
@@ -328,7 +342,7 @@ class BranchStateService(private val project: Project) : Disposable {
             val discovered = if (rediscover || known == null) discoverRoots() else known
             rootPaths = discovered
             val states = discovered.map { it to BranchState.read(it) }
-            var toScan: List<Path> = emptyList()
+            var toScan: Map<Path, ScanRequest> = emptyMap()
             update { current ->
                 val previous = current.associateBy { it.path }
                 val roots = states.map { (path, state) ->
@@ -336,11 +350,17 @@ class BranchStateService(private val project: Project) : Disposable {
                     val kept = previous[path]?.status?.takeIf { it.state == state } ?: RootStatus(state)
                     Root(path, path.fileName?.toString() ?: path.toString(), kept)
                 }
-                toScan = roots.filter { root ->
+                // A refresh or a new root reads the whole working copy; a change reads its directories again; a state
+                // change alone counts the kept model against the new state (design decisions 10, 11).
+                toScan = roots.mapNotNull { root ->
                     val before = previous[root.path]
-                    scanAll || before == null || before.status.state != root.status.state ||
-                        paths.any { it.startsWith(root.path) }
-                }.map { it.path }
+                    val request = ScanRequest(
+                        full = scanAll || before == null,
+                        dirty = paths.filterTo(LinkedHashSet()) { it.startsWith(root.path) },
+                    )
+                    val stateChanged = before != null && before.status.state != root.status.state
+                    if (request.full || stateChanged || request.dirty.isNotEmpty()) root.path to request else null
+                }.toMap()
                 roots
             }
             // The roots not scanned now still need their own CVS directory watched, e.g. after a rediscovery.
@@ -352,38 +372,49 @@ class BranchStateService(private val project: Project) : Disposable {
     }
 
     /**
-     * Counts the mixed files of the requested roots and publishes each count. A root requested again or whose state
-     * changed meanwhile stops the scan, which is then repeated for the roots it did not finish; a change of another
-     * root does not stop it.
+     * Brings the mixed model of each requested root up to date and publishes its count (design decisions 9-12). A root
+     * requested again or whose state changed meanwhile stops the scan; the model keeps what it read, and the scan is
+     * repeated for the roots it did not finish; a change of another root does not stop it.
      */
     private fun scan() {
-        val roots = synchronized(lock) {
+        val requests = synchronized(lock) {
             scanScheduled = null
             // Held back during a CVS command: the requested roots wait for the idle listener.
-            if (commands.isBusy) emptyList() else scanRequested.toList().also {
+            if (commands.isBusy) emptyMap() else LinkedHashMap(scanRequested).also {
                 scanRequested.clear()
-                scanning += it
+                scanning += it.keys
             }
         }
-        for ((index, root) in roots.withIndex()) {
+        val entries = requests.entries.toList()
+        for ((index, entry) in entries.withIndex()) {
             if (disposed || project.isDisposed) return
+            val root = entry.key
+            val request = entry.value
             // The count is made for the root's state now; it is published only while that state is still shown.
             val state = cache.firstOrNull { it.path == root }?.status?.state
             if (state == null) {
+                // A root that disappeared at a rediscovery: its model goes too.
+                models.remove(root)
                 finished(root, failed = false)
                 continue
             }
+            val known = models[root]
+            val model = known ?: MixedModel(root).also { models[root] = it }
+            val full = request.full || known == null
+            if (request.full) model.reset() else request.dirty.forEach(model::markDirty)
             val count = try {
-                MixedScan.scan(root) { dir ->
+                run(root, model, full) { dir ->
                     onScanDirectory(dir)
                     if (disposed || commands.isBusy || stale(root, state)) throw ScanStopped()
                     watch(dir)
                 }
+                model.count(StickyTag.ofDirectoryTag(StickyTag.readDirectoryTag(root)))
             } catch (_: ScanStopped) {
-                requeue(roots.drop(index))
+                requeue(root, entries.drop(index + 1))
                 return
             } catch (e: Exception) {
                 LOG.warn("Cannot scan the CVS working copy $root for mixed files", e)
+                models.remove(root)
                 finished(root, failed = true)
                 continue
             }
@@ -397,22 +428,39 @@ class BranchStateService(private val project: Project) : Disposable {
                 }
             }
             if (outdated) {
-                requeue(roots.drop(index))
+                requeue(root, entries.drop(index + 1))
                 return
             }
             finished(root, failed = false)
         }
     }
 
+    /**
+     * Runs [model] of [root] until it is complete, calling [onDirectory] before each directory it reads, and logs how
+     * many directories it read (design decision 12); [full] says whether the run started from an empty model.
+     */
+    private fun run(root: Path, model: MixedModel, full: Boolean, onDirectory: (Path) -> Unit) {
+        val started = System.nanoTime()
+        model.directoriesRead = 0
+        model.run(onDirectory)
+        val millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        val kind = if (full) "full" else "incremental"
+        LOG.info("CVS mixed scan of $root: ${model.directoriesRead} directories read in $millis ms ($kind)")
+    }
+
     /** Whether a scan of [root] made for [state] is out of date: the root was requested again or its state changed. */
     private fun stale(root: Path, state: BranchState): Boolean =
         synchronized(lock) { root in scanRequested } || cache.firstOrNull { it.path == root }?.status?.state != state
 
-    /** Hands the unfinished [roots] of the running scan back as requested, with no moment where neither holds them. */
-    private fun requeue(roots: List<Path>) {
+    /**
+     * Hands [root], whose model keeps its progress, and the [rest] of the running scan with their requests back as
+     * requested, with no moment where neither holds them.
+     */
+    private fun requeue(root: Path, rest: List<Map.Entry<Path, ScanRequest>>) {
         synchronized(lock) {
-            scanning.removeAll(roots.toSet())
-            requestScan(roots)
+            scanning.remove(root)
+            scanning.removeAll(rest.map { it.key }.toSet())
+            requestScan(linkedMapOf(root to ScanRequest()) + rest.associate { it.key to it.value })
             lockObject.notifyAll()
         }
     }
