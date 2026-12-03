@@ -176,6 +176,25 @@ class BranchStateRefreshTest {
         }
     }
 
+    // Code review: a tracked subdirectory deleted as a whole changes no CVS/Entries, only the IDE's delete event.
+    @Test
+    @DisplayName("Deleted subdirectory leaves the count")
+    fun deletedSubdirectoryLeavesTheCount() {
+        val root = workingCopy(temp.get(), "wc")
+        val a = subdirectory(root, "a")
+        FakeWorkingCopy.fileEntry(a, "a.txt", "TBR_RELEASE")
+        subdirectory(root, "b")
+        mapToCvs(project.get(), root)
+        val service = refreshed(project.get())
+        assertEquals("trunk *", checkNotNull(service.indicator(null)).text)
+
+        a.toFile().deleteRecursively()
+        virtualFile(root).refresh(false, true)
+        service.awaitRefresh()
+
+        assertEquals("trunk", checkNotNull(service.indicator(null)).text)
+    }
+
     @Test
     @DisplayName("Refresh corrects a stale count")
     fun refreshCorrectsAStaleCount() {
@@ -205,8 +224,10 @@ class BranchStateRefreshTest {
         assertEquals(0, service.mixedFiles(path))
 
         changeOnDiskOnly(a)
+        val direct = service.directCounts.get()
 
         assertEquals(1, service.mixedFiles(path))
+        assertEquals(direct, service.directCounts.get(), "the root was walked instead of verified")
     }
 
     @Test

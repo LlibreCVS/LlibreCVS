@@ -7,11 +7,14 @@ import com.intellij.testFramework.junit5.TestApplication
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import kotlin.io.path.createDirectories
 
 /**
@@ -150,6 +153,35 @@ class MixedModelTest {
         assertEquals(1, reads[a.resolve("CVS/Entries")])
         assertEquals(1, model.count(null).files)
         assertEquals(MixedScan.count(root), model.count(null).files)
+    }
+
+    // Code review: entries that cannot be read for a moment (cvs rewriting them) do not empty the directory's count.
+    @Test
+    @DisplayName("Unreadable entries keep the directory's last count")
+    fun unreadableEntriesKeepTheDirectorysLastCount() {
+        val root = workingCopy()
+        val a = subdirectory(root, "a")
+        FakeWorkingCopy.fileEntry(a, "a.txt", "TBR_RELEASE")
+        FakeWorkingCopy.fileEntry(subdirectory(a, "inner"), "i.txt", "TBR_RELEASE")
+        val model = scanned(root)
+        assertEquals(2, model.count(null).files)
+        val entries = a.resolve("CVS/Entries")
+
+        FileChannel.open(entries, StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use {
+                // The lock makes reads fail only where locks are mandatory (Windows).
+                assumeTrue(runCatching { Files.readAllBytes(entries) }.isFailure, "a locked file stays readable here")
+                model.markDirty(a)
+                model.run {}
+                assertEquals(2, model.count(null).files)
+            }
+        }
+
+        // Once readable again, verification reads the directory again.
+        model.verify()
+        val reads = countingReads { model.run {} }
+        assertEquals(1, reads[entries])
+        assertEquals(2, model.count(null).files)
     }
 
     private class Stop : RuntimeException()
