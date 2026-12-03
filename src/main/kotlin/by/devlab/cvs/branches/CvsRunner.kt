@@ -11,6 +11,7 @@ import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.EmptyProgressIndicator
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
@@ -19,6 +20,7 @@ import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.AbstractVcsHelper
 import com.intellij.openapi.vcs.FileStatus
 import com.intellij.openapi.vcs.FileStatusManager
+import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
@@ -109,20 +111,35 @@ internal object CvsRunner {
     /**
      * Opens the merge dialog with the CVS merge provider for the files of [action] that still have conflicts: a text
      * conflict while the IDE shows the file as merged with conflicts, a binary one while the file exists (notification-
-     * actions decisions 7, 12). With none left it closes [notification] and opens nothing.
+     * actions decisions 7, 12). With none left it closes [notification] and opens nothing. The files are read from disk
+     * and the statuses judged once the change list has taken them in, so that a click right after the operation, or
+     * right after a file was resolved, does not see a stale status.
      */
     private fun resolveConflicts(project: Project, action: ReportAction.ResolveConflicts, notification: Notification) {
-        val statuses = FileStatusManager.getInstance(project)
-        val binary = action.binary.toSet()
-        val files = action.files.mapNotNull { path ->
-            LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)
-                ?.takeIf { it.isValid && (path in binary || statuses.getStatus(it) == FileStatus.MERGED_WITH_CONFLICTS) }
+        val fileSystem = LocalFileSystem.getInstance()
+        fileSystem.refreshNioFiles(action.files)
+        val found = action.files.mapNotNull { path -> fileSystem.findFileByNioFile(path)?.let { path to it } }
+        val dirty = VcsDirtyScopeManager.getInstance(project)
+        found.forEach { (_, file) -> dirty.fileDirty(file) }
+        ChangeListManager.getInstance(project).invokeAfterUpdate(true) {
+            if (project.isDisposed) return@invokeAfterUpdate
+            val statuses = FileStatusManager.getInstance(project)
+            val binary = action.binary.toSet()
+            val files = found.filter { (path, file) ->
+                file.isValid && (path in binary || statuses.getStatus(file) == FileStatus.MERGED_WITH_CONFLICTS)
+            }.map { it.second }
+            if (files.isEmpty()) {
+                notification.expire()
+                return@invokeAfterUpdate
+            }
+            val provider = CvsVcs2.getInstance(project).mergeProvider
+            if (provider == null) {
+                LOG.warn("CVS offers no merge provider; Resolve Conflicts… cannot open the merge dialog")
+                return@invokeAfterUpdate
+            }
+            AbstractVcsHelper.getInstance(project).showMergeDialog(files, provider)
         }
-        if (files.isEmpty()) {
-            notification.expire()
-            return
-        }
-        val provider = CvsVcs2.getInstance(project).mergeProvider ?: return
-        AbstractVcsHelper.getInstance(project).showMergeDialog(files, provider)
     }
+
+    private val LOG = logger<CvsRunner>()
 }
