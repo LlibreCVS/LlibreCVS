@@ -16,6 +16,7 @@
 package com.intellij.cvsSupport2.cvshandlers;
 
 import com.intellij.cvsSupport2.cvsExecution.ModalityContext;
+import com.intellij.cvsSupport2.cvsoperations.common.ProgressTextThrottle;
 import com.intellij.cvsSupport2.cvsoperations.cvsErrors.ErrorMessagesProcessor;
 import com.intellij.cvsSupport2.cvsoperations.cvsMessages.CvsCompositeListener;
 import com.intellij.cvsSupport2.cvsoperations.cvsMessages.CvsListenerWithProgress;
@@ -67,6 +68,7 @@ public abstract class CvsHandler extends CvsMessagesAdapter{
   private final String myTitle;
   protected CvsListenerWithProgress myProgressListener;
   private final FileSetToBeUpdated myFiles;
+  private final ProgressTextThrottle myTextThrottle = new ProgressTextThrottle(this::nanoTime);
 
   public CvsHandler(String title, FileSetToBeUpdated files) {
     myTitle = title;
@@ -114,8 +116,18 @@ public abstract class CvsHandler extends CvsMessagesAdapter{
     setText2(message);
   }
 
+  // LibreCVS upstream-patch: the detail text changes at most once per 150 ms (ProgressTextThrottle); the last message
+  // is shown when run() ends.
   private void setText2(String message) {
-    if (getProgress() != null) getProgress().setText2(message);
+    myTextThrottle.update(() -> {
+      ProgressIndicator progress = getProgress();
+      if (progress != null) progress.setText2(message);
+    });
+  }
+
+  /** The monotonic clock of the progress text throttle, in nanoseconds; tests replace it. */
+  protected long nanoTime() {
+    return System.nanoTime();
   }
 
   protected void incProgress() {
@@ -148,6 +160,7 @@ public abstract class CvsHandler extends CvsMessagesAdapter{
     try {
       internalRun(project, executor, runInReadThread());
     } finally {
+      myTextThrottle.flush();
       cleanupListeners();
     }
     if (isCanceled())  throw new ProcessCanceledException();

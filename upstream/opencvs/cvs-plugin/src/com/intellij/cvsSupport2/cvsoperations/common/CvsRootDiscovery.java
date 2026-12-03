@@ -35,6 +35,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
 /**
@@ -246,19 +248,16 @@ public final class CvsRootDiscovery {
           myExpanded = retained;
         }
         else {
-          myResult = FindAllRootsHelper.findVersionedPathsUnder(scanContainers, new FindAllRootsHelper.ScanProgress() {
-            @Override
-            public void checkCanceled() { indicator.checkCanceled(); }
-            @Override
-            public void onDirectory(@NotNull Path directory, int count, int roots) {
-              indicator.setText(CvsBundle.message("progress.text.discovering.cvs.roots", count, roots));
-              indicator.setText2(directory.toString());
-              myTestListener.visiting(directory);
-            }
-          }, path -> {
-            VcsDirectoryMapping owner = CvsRootMappings.owner(retained, path);
-            return owner != null && "CVS".equals(owner.getVcs());
-          }, myUnreadable);
+          WalkProgress progress = new WalkProgress(indicator, directory -> myTestListener.visiting(directory), System::nanoTime);
+          try {
+            myResult = FindAllRootsHelper.findVersionedPathsUnder(scanContainers, progress, path -> {
+              VcsDirectoryMapping owner = CvsRootMappings.owner(retained, path);
+              return owner != null && "CVS".equals(owner.getVcs());
+            }, myUnreadable);
+          }
+          finally {
+            progress.flush();
+          }
           myTestListener.walked(List.copyOf(scanContainers), myResult.getScannedDirectories());
           // 不把读不到的子树当作空目录并发布不完整映射。
           if (myResult.getErrors() != 0) throw new IncompleteScanException(myResult.getErrors(), myResult.getFailedPaths());
@@ -393,6 +392,38 @@ public final class CvsRootDiscovery {
         }), decision.delayMillis());
       }
     }
+  }
+
+  /**
+   * LibreCVS upstream-patch: the progress of a discovery walk (the directory count and the current directory). The texts
+   * change at most once per 150 ms ({@link ProgressTextThrottle}); the walk flushes the last ones when it ends.
+   */
+  public static final class WalkProgress implements FindAllRootsHelper.ScanProgress {
+    private final ProgressIndicator myIndicator;
+    private final Consumer<Path> myVisit;
+    private final ProgressTextThrottle myThrottle;
+
+    /** `visit` runs for every directory; `clock` is a monotonic clock in nanoseconds. */
+    public WalkProgress(@NotNull ProgressIndicator indicator, @NotNull Consumer<Path> visit, @NotNull LongSupplier clock) {
+      myIndicator = indicator;
+      myVisit = visit;
+      myThrottle = new ProgressTextThrottle(clock);
+    }
+
+    @Override
+    public void checkCanceled() { myIndicator.checkCanceled(); }
+
+    @Override
+    public void onDirectory(@NotNull Path directory, int count, int roots) {
+      myThrottle.update(() -> {
+        myIndicator.setText(CvsBundle.message("progress.text.discovering.cvs.roots", count, roots));
+        myIndicator.setText2(directory.toString());
+      });
+      myVisit.accept(directory);
+    }
+
+    /** Shows the texts of the last directory when they are still pending. */
+    public void flush() { myThrottle.flush(); }
   }
 
   /** LibreCVS upstream-patch: a walk that could not read part of the tree; nothing of it is published. */

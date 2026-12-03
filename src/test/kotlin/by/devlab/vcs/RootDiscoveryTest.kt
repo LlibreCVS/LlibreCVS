@@ -4,6 +4,7 @@ import by.devlab.vcs.DiscoveryProbe.Companion.cvsMapping
 import by.devlab.vcs.DiscoveryProbe.Companion.defaultMapping
 import by.devlab.vcs.DiscoveryProbe.Companion.real
 import by.devlab.vcs.DiscoveryProbe.Companion.vfsPath
+import com.intellij.CvsBundle
 import com.intellij.cvsSupport2.cvsExecution.CvsOperationActivity
 import com.intellij.cvsSupport2.cvsoperations.common.CvsRootDiscovery
 import com.intellij.cvsSupport2.cvsoperations.common.CvsRootDiscoveryState
@@ -12,6 +13,7 @@ import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.progress.util.ProgressIndicatorBase
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.util.Disposer
@@ -379,6 +381,59 @@ class RootDiscoveryTest {
 
         assertEquals(listOf(10_000L, 10_000L), retries.map { it.second })
         assertEquals(2, probe.walks.size)
+    }
+
+    /** Requirement "Discovery updates its progress text at a bounded rate", on the walk's progress callback. */
+    @Test
+    @DisplayName("Rapid directories are throttled")
+    fun rapidDirectoriesAreThrottled() {
+        val indicator = TextRecordingIndicator()
+        var now = 0L
+        val visited = mutableListOf<Path>()
+        val progress = CvsRootDiscovery.WalkProgress(indicator, { visited.add(it) }) { now }
+
+        for (i in 1..100) {
+            progress.onDirectory(Path.of("dir$i"), i, 0)
+            now += 1_000_000 // 1 ms
+        }
+        now = 150_000_000
+        progress.onDirectory(Path.of("late"), 101, 1)
+
+        assertEquals(listOf("dir1", "late"), indicator.texts2)
+        assertEquals(2, indicator.texts.size)
+        assertEquals(101, visited.size)
+    }
+
+    @Test
+    @DisplayName("The last directory is shown when the walk ends")
+    fun theLastDirectoryIsShownWhenTheWalkEnds() {
+        val indicator = TextRecordingIndicator()
+        var now = 0L
+        val progress = CvsRootDiscovery.WalkProgress(indicator, {}) { now }
+
+        progress.onDirectory(Path.of("a"), 1, 0)
+        now += 10_000_000
+        progress.onDirectory(Path.of("b"), 2, 0)
+        progress.onDirectory(Path.of("c"), 3, 1)
+        progress.flush()
+
+        assertEquals(listOf("a", "c"), indicator.texts2)
+        assertEquals(CvsBundle.message("progress.text.discovering.cvs.roots", 3, 1), indicator.texts.last())
+    }
+
+    private class TextRecordingIndicator : ProgressIndicatorBase() {
+        val texts = mutableListOf<String>()
+        val texts2 = mutableListOf<String>()
+
+        override fun setText(text: String?) {
+            texts += text.orEmpty()
+            super.setText(text)
+        }
+
+        override fun setText2(text: String?) {
+            texts2 += text.orEmpty()
+            super.setText2(text)
+        }
     }
 
     // ---------------------------------------------------------------------------------------------------------------

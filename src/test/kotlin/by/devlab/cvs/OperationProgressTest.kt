@@ -68,12 +68,62 @@ class OperationProgressTest {
         assertClamped(indicator.fractions)
     }
 
+    /** Requirement "Operation messages update the progress text at a bounded rate". */
+    @Test
+    @DisplayName("Rapid operation messages are throttled")
+    fun rapidOperationMessagesAreThrottled() {
+        val indicator = RecordingIndicator()
+        val handler = ClockedHandler(indicator, files = 200)
+
+        for (i in 1..100) {
+            handler.addFileMessage("U f$i.txt", null)
+            handler.now += 1_000_000 // 1 ms
+        }
+        handler.now = 150_000_000
+        handler.addFileMessage("U late.txt", null)
+
+        assertEquals(listOf("U f1.txt", "U late.txt"), indicator.texts2)
+        assertEquals(101, indicator.fractions.size)
+    }
+
+    @Test
+    @DisplayName("The last operation message is shown at the end")
+    fun theLastOperationMessageIsShownAtTheEnd() {
+        val indicator = RecordingIndicator()
+        val handler = ClockedHandler(indicator, files = 3)
+
+        handler.addFileMessage("U a.txt", null)
+        handler.now += 10_000_000
+        handler.addMessage("cvs server: Updating dir")
+        handler.addFileMessage("U b.txt", null)
+        handler.run(null, null)
+
+        assertEquals(listOf("U a.txt", "U b.txt"), indicator.texts2)
+    }
+
+    /** A handler whose clock (nanoseconds) the test sets. */
+    private class ClockedHandler(private val indicator: ProgressIndicator, private val files: Int) :
+        CvsHandler("test", FileSetToBeUpdated.EMPTY) {
+        var now = 0L
+        override fun nanoTime(): Long = now
+        override fun getFilesToProcessCount(): Int = files
+        override fun getProgress(): ProgressIndicator = indicator
+        override fun login(project: Project?): Boolean = true
+        override fun isCanceled(): Boolean = false
+    }
+
     private class RecordingIndicator : ProgressIndicatorBase() {
         val fractions = mutableListOf<Double>()
+        val texts2 = mutableListOf<String>()
 
         override fun setFraction(fraction: Double) {
             fractions += fraction
             super.setFraction(fraction)
+        }
+
+        override fun setText2(text: String?) {
+            texts2 += text.orEmpty()
+            super.setText2(text)
         }
     }
 
