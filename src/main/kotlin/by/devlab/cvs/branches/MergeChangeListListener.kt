@@ -12,7 +12,10 @@ class MergeChangeListListener(private val project: Project) : ChangeListListener
 
     override fun changeListUpdateDone() {
         if (project.isDisposed) return
-        val service = MergeService.getInstance(project)
+        // Nullable lookup: during a dynamic unload the project no longer provides the plugin's light services, and
+        // MergeService.getInstance would log "Cannot find service". Still creates the service on first use, so
+        // rolled-back merges are re-checked after an IDE restart (not serviceIfCreated).
+        val service = project.getService(MergeService::class.java) ?: return
         if (service.roots().isEmpty()) return
         ApplicationManager.getApplication().executeOnPooledThread {
             if (!project.isDisposed) service.refresh(fresh = false)

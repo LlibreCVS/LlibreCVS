@@ -277,7 +277,31 @@ class MergeTrackingTest {
         assertEquals(listOf(module(a) to "unfinished merge of BR_FIX"), report!!.skipped)
     }
 
-    private fun service() = MergeService.getInstance(project.get())
+    /**
+     * Requirement "A change-list update without the merge service is ignored": during a dynamic unload the project no
+     * longer provides the plugin's light services, which a project proxy whose `getService` returns null stands for.
+     */
+    @Test
+    @DisplayName("Change-list update while the merge service is unavailable")
+    fun changeListUpdateWhileTheMergeServiceIsUnavailable() {
+        val requested = mutableListOf<String>()
+        val unloading = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Project::class.java)) { _, method, _ ->
+            requested += method.name
+            when (method.name) {
+                "isDisposed" -> false
+                "hashCode" -> 0
+                "equals" -> false
+                "toString" -> "unloading project"
+                else -> null
+            }
+        } as Project
+
+        MergeChangeListListener(unloading).changeListUpdateDone()
+
+        assertEquals(listOf("isDisposed", "getService"), requested)
+    }
+
+    private fun service()= MergeService.getInstance(project.get())
 
     private fun merger() = BranchMerger(project.get(), prompts)
 
