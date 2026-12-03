@@ -4,9 +4,11 @@ import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.CvsTestSession.UpdateOptions
 import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures.refreshed
+import by.devlab.cvs.changeset.ChangesetMerger
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.junit5.fixture.tempPathFixture
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -31,6 +34,8 @@ class MergeBranchesTest {
 
         const val ONE = "one.txt"
         const val TWO = "dir/two.txt"
+        const val BIN = "data.bin"
+        const val NEW = "new.txt"
     }
 
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
@@ -356,6 +361,50 @@ class MergeBranchesTest {
         assertEquals(listOf(module(b)), report.switched)
     }
 
+    @Test
+    @DisplayName("Binary file in a branch merge")
+    fun binaryFileInABranchMerge() {
+        val (a, _) = roots("binary", listOf("BR_FIX"), binary = true)
+        val bob = session.checkout("bob", module(a), session.newDirectory("${module(a)}-bob"), tag = "BR_FIX")
+        session.mapToCvs(project.get(), bob)
+        TestData.edit(bob.resolve(BIN), byteArrayOf(0, 1, 9, 3, 4))
+        session.commit(project.get(), listOf(bob.resolve(BIN)), "bob changes $BIN on BR_FIX")
+
+        val report = merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
+
+        println(report?.text())
+        assertArrayEquals(byteArrayOf(0, 1, 9, 3, 4), Files.readAllBytes(a.resolve(BIN)))
+        assertEquals("-kb", session.keywordSubstitution(a.resolve(BIN)))
+        assertEquals(listOf(module(a)), report!!.switched)
+        // cvs 1.11 answers a binary join with "Merged" even when the copy was clean, so OpenCVS lists it as a binary
+        // file to merge; only the crash and the content are checked here.
+        assertTrue(report.failed.isEmpty(), report.text())
+    }
+
+    // Review focus: javacvs would overwrite the local file; cvs 1.11 refuses ("move away new.txt; it is in the way").
+    @Test
+    @DisplayName("Local file in the way of an added file")
+    fun localFileInTheWayOfAnAddedFile() {
+        val (a, _) = roots("in-the-way", listOf("BR_FIX"))
+        val bob = session.checkout("bob", module(a), session.newDirectory("${module(a)}-bob"), tag = "BR_FIX")
+        session.mapToCvs(project.get(), bob)
+        TestData.write(bob.resolve(NEW), "new on the branch\n".toByteArray())
+        BranchFixtures.virtualFile(bob).refresh(false, true)
+        session.add(project.get(), bob.resolve(NEW))
+        TestData.edit(bob.resolve(ONE), "one\nfix\n".toByteArray())
+        session.commit(project.get(), listOf(bob.resolve(NEW), bob.resolve(ONE)), "bob adds $NEW on BR_FIX")
+        TestData.write(a.resolve(NEW), "local new\n".toByteArray())
+        refreshed(project.get())
+
+        val report = merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
+
+        println(report?.text())
+        assertEquals("local new\n", text(a, NEW))
+        assertFalse(Files.readString(a.resolve("CVS/Entries")).contains("/$NEW/"), "the local file is not scheduled")
+        assertEquals("one\nfix\n", text(a, ONE))
+        assertEquals(listOf("${module(a)}/$NEW" to ChangesetMerger.inTheWay(NEW)), report!!.failed)
+    }
+
     private lateinit var cancelledReport: BranchReport
     private var bBefore = emptyMap<String, String>()
 
@@ -386,14 +435,15 @@ class MergeBranchesTest {
      * Two modules `<prefix>-a` and `<prefix>-b` with [ONE] (holding [one]) and [TWO], [branches] made on both, checked
      * out side by side as alice, mapped to CVS, with both lists remembered as [branches].
      */
-    private fun roots(prefix: String, branches: List<String>, one: String = "one\n"): Pair<Path, Path> {
+    private fun roots(prefix: String, branches: List<String>, one: String = "one\n", binary: Boolean = false): Pair<Path, Path> {
         session.useEncoding(Charsets.UTF_8)
         val parent = session.newDirectory("$prefix-wc")
         val roots = listOf("$prefix-a", "$prefix-b").map { module ->
             val seed = session.newDirectory("$module-seed")
             TestData.write(seed.resolve(ONE), one.toByteArray())
             TestData.write(seed.resolve(TWO), "two\n".toByteArray())
-            session.importModule("alice", seed, module)
+            if (binary) TestData.write(seed.resolve(BIN), byteArrayOf(0, 1, 2, 3, 4))
+            session.importModule("alice", seed, module, binaryExtensions = if (binary) listOf("bin") else emptyList())
             branches.forEach { session.branch(module, it) }
             session.checkout("alice", module, parent)
         }

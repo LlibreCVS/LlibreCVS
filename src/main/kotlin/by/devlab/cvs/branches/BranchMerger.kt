@@ -2,18 +2,23 @@ package by.devlab.cvs.branches
 
 import by.devlab.cvs.branches.MergeService.Companion.TRUNK
 import by.devlab.cvs.branches.MergeService.UnfinishedMerge
+import by.devlab.cvs.changeset.ChangesetMerger
+import com.intellij.cvsSupport2.CvsUtil
 import com.intellij.cvsSupport2.actions.update.UpdateSettings
 import com.intellij.cvsSupport2.config.CvsConfiguration
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
+import com.intellij.cvsSupport2.cvshandlers.CvsUpdatePolicy
 import com.intellij.cvsSupport2.cvsoperations.dateOrRevision.RevisionOrDate
 import com.intellij.cvsSupport2.updateinfo.UpdatedFilesProcessor
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vcs.FilePath
 import com.intellij.openapi.vcs.update.UpdatedFiles
 import com.intellij.vcsUtil.VcsUtil
 import org.netbeans.lib.cvsclient.command.KeywordSubstitution
+import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
@@ -81,6 +86,7 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
                 reached += step
                 val result = mergeRoot(step.root, source, step.target!!)
                 current = null
+                failed += result.inTheWay.map { file -> "${step.name}/$file" to ChangesetMerger.inTheWay(file.substringAfterLast('/')) }
                 if (result.error != null) {
                     failed += step.name to result.error
                     continue
@@ -111,8 +117,11 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
         BranchOperations.getInstance(project).queue("Merging ${source.text}", cancellable = true) { merge(source, roots) }
     }
 
-    /** What merging one root did: the CVS [error], or null, and the files left with [conflicts]. */
-    private data class RootResult(val error: String?, val conflicts: Conflicts = Conflicts())
+    /**
+     * What merging one root did: the CVS [error], or null, the files left with [conflicts], and the files (below the
+     * root) not merged because an unversioned local file is [inTheWay].
+     */
+    private data class RootResult(val error: String?, val conflicts: Conflicts = Conflicts(), val inTheWay: List<String> = emptyList())
 
     private fun mergeRoot(root: Path, source: SwitchTarget, target: String): RootResult {
         val src = sourceName(source)
@@ -129,7 +138,7 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
             val from = if (tags[merged].orEmpty().isNotEmpty()) merged else null
             val record = UnfinishedMerge(src, target, emptyMap(), snapshot)
             val update = try {
-                update(root, from, merging)
+                update(root, from, merging, snapshot.keys)
             } catch (e: ProcessCanceledException) {
                 // A cancelled update may have merged part of the files: they are tracked like after a failed one
                 // (cancellable-branch-operations decision 7), then the cancel ends the merge.
@@ -162,12 +171,20 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
         if (files.isNotEmpty()) MergeService.getInstance(project).record(root, merge.copy(files = files))
     }
 
-    /** `update -kk -j [from] -j to` of [root] (decisions 3, 16) through OpenCVS's update handler; reloads the root. */
-    private fun update(root: Path, from: String?, to: String): RootResult {
+    /**
+     * `update -kk -j [from] -j to` of [root] (decisions 3, 16) through OpenCVS's update handler; reloads the root. The
+     * files of [snapshot] that an unversioned local file is in the way of are left out: javacvs would overwrite them,
+     * where cvs 1.11 refuses.
+     */
+    private fun update(root: Path, from: String?, to: String, snapshot: Set<String>): RootResult {
         val readOnly = CvsConfiguration.getInstance(project).MAKE_NEW_FILES_READONLY
-        val updated = UpdatedFiles.create()
+        // Without the groups a binary (-kb) file reaches a null group in UpdatedFilesProcessor.
+        val updated = UpdatedFiles.create().also { CvsUpdatePolicy.fillGroups(it) }
         val settings = MergeUpdateSettings(from ?: to, if (from == null) null else to, readOnly)
-        val handler = CommandCvsHandler.createUpdateHandler(arrayOf(VcsUtil.getFilePath(root.toFile(), true)), settings, project, updated)
+        val blocked = inTheWay(root, snapshot)
+        val targets = targets(root, blocked.map { root.resolve(it).normalize() }.toSet(), snapshot)
+        if (targets.isEmpty()) return RootResult(null, inTheWay = blocked)
+        val handler = CommandCvsHandler.createUpdateHandler(targets.toTypedArray(), settings, project, updated)
         handler.addCvsListener(UpdatedFilesProcessor(updated))
         val error = try {
             CvsRunner.run(project, handler)
@@ -175,7 +192,63 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
             // Also after a cancel, which may have merged part of the files (cancellable-branch-operations decision 6).
             CvsRunner.refresh(project, root)
         }
-        return RootResult(error, Conflicts.of(updated) { file -> "${BranchSwitcher.rootName(root)}/${relativeReported(root, file)}" })
+        return RootResult(error, Conflicts.of(updated) { file -> "${BranchSwitcher.rootName(root)}/${relativeReported(root, file)}" }, blocked)
+    }
+
+    /** The files of [snapshot] (below [root]) that exist as local files without a `CVS/Entries` entry, sorted. */
+    private fun inTheWay(root: Path, snapshot: Set<String>): List<String> {
+        // One read of CVS/Entries per directory, not per file.
+        val listed = HashMap<Path, Set<Path>>()
+        return snapshot.filter { file ->
+            val path = root.resolve(file).normalize()
+            Files.isRegularFile(path) && path !in listed.getOrPut(path.parent) { versionedChildren(path.parent).map { it.first }.toSet() }
+        }.sorted()
+    }
+
+    /**
+     * What the update names to leave out [blocked]: [root] itself when nothing is blocked; otherwise each directory
+     * holding a blocked file is replaced by its versioned children and the [snapshot] files and directories in it,
+     * without the blocked files.
+     */
+    private fun targets(root: Path, blocked: Set<Path>, snapshot: Set<String>): List<FilePath> {
+        val base = root.normalize()
+        val sourceFiles = snapshot.map { base.resolve(it).normalize() }
+        fun expand(dir: Path): List<FilePath> {
+            if (blocked.none { it.startsWith(dir) }) return listOf(VcsUtil.getFilePath(dir.toFile(), true))
+            val children = LinkedHashMap<Path, Boolean>()
+            versionedChildren(dir).forEach { (child, isDirectory) -> children[child] = isDirectory }
+            for (file in sourceFiles) {
+                if (!file.startsWith(dir) || file == dir) continue
+                val child = dir.resolve(dir.relativize(file).getName(0))
+                children.merge(child, child != file) { a, b -> a || b }
+            }
+            return children.entries.sortedBy { it.key }.flatMap { (child, isDirectory) ->
+                when {
+                    child in blocked -> emptyList()
+                    isDirectory -> expand(child)
+                    else -> listOf(VcsUtil.getFilePath(child.toFile(), false))
+                }
+            }
+        }
+        return expand(base)
+    }
+
+    /**
+     * The files and directories `CVS/Entries` of [dir] lists and its subdirectories with a `CVS` folder, each with
+     * whether it is a directory.
+     */
+    private fun versionedChildren(dir: Path): List<Pair<Path, Boolean>> {
+        val listed = try {
+            CvsUtil.getEntriesIn(dir.toFile())?.entries.orEmpty().map { dir.resolve(it.fileName) to it.isDirectory }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val checkedOut = try {
+            Files.list(dir).use { paths -> paths.filter { Files.isDirectory(it.resolve("CVS")) }.map { it to true }.toList() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return listed + checkedOut
     }
 
     /** [file] (a path CVS reported) below [root], `/`-separated. */
