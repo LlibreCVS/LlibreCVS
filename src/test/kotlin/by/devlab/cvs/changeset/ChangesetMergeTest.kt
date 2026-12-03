@@ -489,7 +489,154 @@ class ChangesetMergeTest {
         assertEquals(listOf("cancelfile-b" to BranchReport.CANCELLED), report.skipped)
     }
 
+    // --- Branch changesets (branch-changeset-merge design decisions 3, 4, 9, 10) ---
+
+    // Review focus 1: one.txt is committed on the trunk before branching, so its branch revisions are 1.2.2.n.
+    @Test
+    @DisplayName("Branch changeset merged into the trunk; Later branch changeset merged alone")
+    fun branchChangesetMergedIntoTheTrunk() {
+        val module = module("brtrunk", one = lines())
+        val trunk = copy(module, "brtrunk-trunk")
+        edit(trunk, ONE, lines(3 to "L3 trunk"), "a trunk edit")
+        session.branch(module, "BR_FIX")
+        val branch = branchRoot(module, "brtrunk-br", "BR_FIX")
+        edit(branch, ONE, lines(1 to "L1 branch", 3 to "L3 trunk"), "the first branch changeset")
+        Thread.sleep(PAUSE)
+        edit(branch, ONE, lines(1 to "L1 branch", 3 to "L3 trunk", 5 to "L5 branch"), "the second branch changeset")
+        Thread.sleep(PAUSE)
+        edit(trunk, ONE, lines(3 to "L3 later"), "a later trunk edit")
+        val a = copy(module, "brtrunk-a")
+        val b = copy(module, "brtrunk-b")
+        val headerBefore = text(a, ONE).lines().first()
+
+        val first = merger().run(changeset(branch, "the first branch changeset"), Direction.MERGE, listOf(a))!!
+        val second = merger().run(changeset(branch, "the second branch changeset"), Direction.MERGE, listOf(b))!!
+
+        println(first.text())
+        println(second.text())
+        assertTrue(headerBefore.startsWith("\$Header: ") && headerBefore.contains(session.revision(a.resolve(ONE))), headerBefore)
+        assertEquals(lines(1 to "L1 branch", 3 to "L3 later").lines().drop(1), text(a, ONE).lines().drop(1))
+        assertEquals(lines(3 to "L3 later", 5 to "L5 branch").lines().drop(1), text(b, ONE).lines().drop(1))
+        for ((root, report) in listOf(a to first, b to second)) {
+            assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty() && report.skipped.isEmpty(), report.text())
+            assertEquals("", session.keywordSubstitution(root.resolve(ONE)), "no sticky keyword option is left")
+            assertEquals(BranchState.TRUNK, BranchState.read(root))
+            assertEquals(listOf(root.resolve(ONE)), changed(root), "the merged file is shown as modified")
+        }
+    }
+
+    @Test
+    @DisplayName("Branch changeset merged into another branch")
+    fun branchChangesetMergedIntoAnotherBranch() {
+        val module = module("brother", one = lines())
+        val trunk = copy(module, "brother-trunk")
+        edit(trunk, ONE, lines(3 to "L3 trunk"), "a trunk edit")
+        session.branch(module, "BR_FIX")
+        session.branch(module, "BR_OTHER")
+        val branch = branchRoot(module, "brother-br", "BR_FIX")
+        edit(branch, ONE, lines(1 to "L1 branch", 3 to "L3 trunk"), "the branch changeset")
+        val other = branchRoot(module, "brother-other", "BR_OTHER")
+
+        val report = merger().run(changeset(branch, "the branch changeset"), Direction.MERGE, listOf(other))!!
+
+        println(report.text())
+        assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty() && report.skipped.isEmpty(), report.text())
+        assertEquals(lines(1 to "L1 branch", 3 to "L3 trunk").lines().drop(1), text(other, ONE).lines().drop(1))
+        assertEquals(listOf(other.resolve(ONE)), changed(other), "an uncommitted modification")
+        assertEquals(BranchState(BranchKind.BRANCH, "BR_OTHER"), BranchState.read(other))
+        assertEquals("BR_OTHER", session.stickyTag(other.resolve(ONE)))
+    }
+
+    // Review focus 4: new.txt (1.1.2.1, dead trunk 1.1) has no entry before the join, so it gets no keyword option;
+    // one.txt is the imported file, removed as 1.1.1.1.2.1.
+    @Test
+    @DisplayName("File added on a branch merged; File removed on a branch merged")
+    fun fileAddedOnABranchMergedFileRemovedOnABranchMerged() {
+        val module = module("bradd")
+        session.branch(module, "BR_FIX")
+        val branch = branchRoot(module, "bradd-br", "BR_FIX")
+        addAndRemove(branch, "the branch changeset")
+        val trunk = copy(module, "bradd-trunk")
+
+        val report = merger().run(changeset(branch, "the branch changeset"), Direction.MERGE, listOf(trunk))!!
+
+        println(report.text())
+        assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty() && report.skipped.isEmpty(), report.text())
+        assertEquals("new\n", text(trunk, NEW))
+        assertEquals("0", session.revision(trunk.resolve(NEW)), "scheduled for addition")
+        assertEquals("", session.keywordSubstitution(trunk.resolve(NEW)), "no keyword option")
+        assertFalse(Files.exists(trunk.resolve(ONE)))
+        assertTrue(session.revision(trunk.resolve(ONE)).startsWith("-"), "scheduled for removal")
+    }
+
+    // Review focus 2: the undo of new.txt joins -j 1.1.2.1 -j 1.1, the dead revision the Repository view hides.
+    @Test
+    @DisplayName("File added on a branch undone; File removed on a branch undone")
+    fun fileAddedOnABranchUndoneFileRemovedOnABranchUndone() {
+        val module = module("brundoadd")
+        session.branch(module, "BR_FIX")
+        val branch = branchRoot(module, "brundoadd-br", "BR_FIX")
+        addAndRemove(branch, "the branch changeset")
+
+        val report = merger().run(changeset(branch, "the branch changeset"), Direction.UNDO, listOf(branch))!!
+
+        println(report.text())
+        assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty() && report.skipped.isEmpty(), report.text())
+        assertFalse(Files.exists(branch.resolve(NEW)))
+        assertTrue(session.revision(branch.resolve(NEW)).startsWith("-"), "scheduled for removal")
+        assertEquals("one\n", text(branch, ONE))
+        assertEquals("0", session.revision(branch.resolve(ONE)), "scheduled for addition")
+    }
+
+    @Test
+    @DisplayName("Branch change undone with a later branch edit kept")
+    fun branchChangeUndoneWithALaterBranchEditKept() {
+        val module = module("brundo", one = lines())
+        session.branch(module, "BR_FIX")
+        val branch = branchRoot(module, "brundo-br", "BR_FIX")
+        edit(branch, ONE, lines(1 to "L1 changeset"), "the branch changeset")
+        Thread.sleep(PAUSE)
+        edit(branch, ONE, lines(1 to "L1 changeset", 5 to "L5 later"), "a later branch edit")
+        assertTrue(text(branch, ONE).startsWith("\$Header: "), "the header is expanded")
+
+        val report = merger().run(changeset(branch, "the branch changeset"), Direction.UNDO, listOf(branch))!!
+
+        println(report.text())
+        assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty() && report.skipped.isEmpty(), report.text())
+        assertEquals(lines(5 to "L5 later").lines().drop(1), text(branch, ONE).lines().drop(1))
+        assertEquals("", session.keywordSubstitution(branch.resolve(ONE)))
+    }
+
+    // Review focus 3: not skipped, not failed, and the header is expanded again.
+    @Test
+    @DisplayName("Branch changeset undone where it is absent")
+    fun branchChangesetUndoneWhereItIsAbsent() {
+        val module = module("brabsent", one = lines())
+        session.branch(module, "BR_FIX")
+        val branch = branchRoot(module, "brabsent-br", "BR_FIX")
+        edit(branch, ONE, lines(1 to "L1 changeset"), "the branch changeset")
+        val trunk = copy(module, "brabsent-trunk")
+        val before = text(trunk, ONE)
+
+        val report = merger().run(changeset(branch, "the branch changeset"), Direction.UNDO, listOf(trunk))!!
+
+        println(report.text())
+        assertEquals(before, text(trunk, ONE))
+        assertTrue(text(trunk, ONE).startsWith("\$Header: "), "the header is expanded")
+        assertEquals(emptyList<Path>(), changed(trunk), "the file is not modified")
+        report.notes.single { it.startsWith("Not changed: brabsent-trunk/$ONE") }
+        assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty() && report.skipped.isEmpty(), report.text())
+    }
+
     // --- Fixtures ---
+
+    /** A working copy of [module] named [name], switched to [branch]. */
+    private fun branchRoot(module: String, name: String, branch: String): Path {
+        val root = copy(module, name)
+        session.updateWith(project.get(), root, UpdateOptions(branch = branch))
+        refreshed(project.get())
+        return root
+    }
 
     /** A trunk root of module `<prefix>-m` with [lines] in [ONE], and the changeset that changed L2 from another copy. */
     private fun trunkWithChangeset(prefix: String): Pair<Path, CvsChangeList> {
