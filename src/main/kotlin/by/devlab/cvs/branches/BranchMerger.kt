@@ -8,6 +8,8 @@ import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.cvsSupport2.cvsoperations.dateOrRevision.RevisionOrDate
 import com.intellij.cvsSupport2.updateinfo.UpdatedFilesProcessor
 import com.intellij.openapi.diagnostic.ControlFlowException
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.update.UpdatedFiles
 import com.intellij.vcsUtil.VcsUtil
@@ -65,18 +67,39 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
         val merged = ArrayList<String>()
         var conflicts = Conflicts()
         val failed = ArrayList<Pair<String, String>>()
-        for (step in steps.filter { it.skip == null }) {
-            val result = mergeRoot(step.root, source, step.target!!)
-            if (result.error != null) {
-                failed += step.name to result.error
-                continue
+        // A cancel ends the loop in the report (cancellable-branch-operations decisions 5, 7, 9): the root it interrupted
+        // is cancelled, the roots not reached are skipped.
+        val reached = HashSet<Step>()
+        val cancelled = ArrayList<Pair<String, String>>()
+        var wasCancelled = false
+        var current: Step? = null
+        try {
+            for (step in steps.filter { it.skip == null }) {
+                ProgressManager.checkCanceled()
+                current = step
+                reached += step
+                val result = mergeRoot(step.root, source, step.target!!)
+                current = null
+                if (result.error != null) {
+                    failed += step.name to result.error
+                    continue
+                }
+                merged += step.name
+                conflicts += result.conflicts
             }
-            merged += step.name
-            conflicts += result.conflicts
+        } catch (_: ProcessCanceledException) {
+            wasCancelled = true
+            current?.let { step ->
+                // The root had no unfinished merge before (plan), so one now holds what the cancelled update merged.
+                cancelled += step.name to if (MergeService.getInstance(project).unfinished(step.root) != null) PARTLY_MERGED else NOTHING_MERGED
+            }
+        }
+        val skipped = steps.mapNotNull { step ->
+            (step.skip ?: BranchReport.CANCELLED.takeIf { wasCancelled && step !in reached })?.let { step.name to it }
         }
         val report = BranchReport(
-            "Merge ${source.text} into current", merged, steps.mapNotNull { step -> step.skip?.let { step.name to it } },
-            conflicts.names, failed, switchedLabel = "Merged", conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary,
+            "Merge ${source.text} into current", merged, skipped, conflicts.names, failed, switchedLabel = "Merged",
+            conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary, cancelled = cancelled,
         )
         CvsRunner.notify(project, report)
         return report
@@ -103,9 +126,17 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
             val snapshot = tags[merging].orEmpty()
             // Without MERGED, `-j A -j B` would treat every file as added between A and B: one -j from the branch point.
             val from = if (tags[merged].orEmpty().isNotEmpty()) merged else null
-            val update = update(root, from, merging)
+            val record = UnfinishedMerge(src, target, emptyMap(), snapshot)
+            val update = try {
+                update(root, from, merging)
+            } catch (e: ProcessCanceledException) {
+                // A cancelled update may have merged part of the files: they are tracked like after a failed one
+                // (cancellable-branch-operations decision 7), then the cancel ends the merge.
+                recordChanged(root, record)
+                throw e
+            }
             // Also after a failed update, which may have merged part of the files: they are tracked all the same.
-            recordChanged(root, UnfinishedMerge(src, target, emptyMap(), snapshot))
+            recordChanged(root, record)
             return update
         } catch (e: Exception) {
             // A cancel or another control-flow exception ends the operation; it is not a root's failure.
@@ -131,8 +162,12 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
         val settings = MergeUpdateSettings(from ?: to, if (from == null) null else to, readOnly)
         val handler = CommandCvsHandler.createUpdateHandler(arrayOf(VcsUtil.getFilePath(root.toFile(), true)), settings, project, updated)
         handler.addCvsListener(UpdatedFilesProcessor(updated))
-        val error = CvsRunner.run(project, handler)
-        CvsRunner.refresh(project, root)
+        val error = try {
+            CvsRunner.run(project, handler)
+        } finally {
+            // Also after a cancel, which may have merged part of the files (cancellable-branch-operations decision 6).
+            CvsRunner.refresh(project, root)
+        }
         return RootResult(error, Conflicts.of(updated) { file -> "${BranchSwitcher.rootName(root)}/${relativeReported(root, file)}" })
     }
 
@@ -154,6 +189,12 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
     }
 
     companion object {
+        /** The report of a root a cancel interrupted after its update had started (cancellable-branch-operations decision 7). */
+        const val PARTLY_MERGED = "may be partly merged; finish the merged files and Complete Merge, or roll them back and Forget Merge"
+
+        /** The report of a root a cancel interrupted before anything was merged into it. */
+        const val NOTHING_MERGED = "nothing was merged"
+
         /** The source's name in merge-point tags: the branch name, `TRUNK` for the trunk (decision 4). */
         fun sourceName(source: SwitchTarget): String = when (source) {
             is SwitchTarget.Branch -> source.name

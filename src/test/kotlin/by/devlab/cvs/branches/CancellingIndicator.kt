@@ -7,19 +7,16 @@ import java.nio.file.Path
 
 /**
  * A test indicator that cancels itself (cancellable-branch-operations decision 11): at once when the operation starts
- * under it, or on the first file progress OpenCVS reports for a file of an armed working-copy root.
+ * under it, or on the first file message of an update below a working-copy root.
  */
-class CancellingIndicator private constructor(private val atOnce: Boolean) : ProgressIndicatorBase() {
+class CancellingIndicator private constructor(private val atOnce: Boolean, root: Path?) : ProgressIndicatorBase() {
 
-    /** The armed root as `<parent>/<root>`, the end of the working-copy path OpenCVS names a file below; or null. */
+    /**
+     * The root as `<parent>/<root>/`, the end of the working-copy path an update's file message names (the repository
+     * path `/cvsroot/<module>` does not match it); null once fired.
+     */
     @Volatile
-    private var armed: String? = null
-
-    /** Cancels on the first file progress below [root] from now on. */
-    fun armFor(root: Path) {
-        val normalized = root.toAbsolutePath().normalize()
-        armed = "${normalized.parent.fileName}/${normalized.fileName}/"
-    }
+    private var armed: String? = root?.toAbsolutePath()?.normalize()?.let { "${it.parent.fileName}/${it.fileName}/" }
 
     // ProgressIndicatorBase.start() clears a cancel made before it, so "at once" cancels here.
     override fun start() {
@@ -30,21 +27,23 @@ class CancellingIndicator private constructor(private val atOnce: Boolean) : Pro
     override fun setText2(text: String?) {
         super.setText2(text)
         val root = armed ?: return
-        if (text != null && text.replace('\\', '/').contains(root)) {
+        // OpenCVS's FileMessage shows `<action>: <absolute path>` (e.g. `Updating: C:\…`); the admin reader and the log
+        // name paths without such a prefix, so a log before a merge's update does not fire it.
+        val file = text?.let { FILE_MESSAGE.find(it)?.groupValues?.get(1) } ?: return
+        if (file.replace('\\', '/').contains(root)) {
             armed = null
             cancel()
         }
     }
 
     companion object {
+        private val FILE_MESSAGE = Regex("^[^:/\\\\]+: (.+)$")
+
         /** Cancelled as soon as the operation starts under it. */
-        fun atOnce() = CancellingIndicator(true)
+        fun atOnce() = CancellingIndicator(true, null)
 
-        /** Cancelled on the first file progress below [root]. */
-        fun onFileOf(root: Path) = CancellingIndicator(false).apply { armFor(root) }
-
-        /** Arms on its own call to [armFor]. */
-        fun disarmed() = CancellingIndicator(false)
+        /** Cancelled on the first file message of an update below [root]. */
+        fun onFileOf(root: Path) = CancellingIndicator(false, root)
     }
 }
 
