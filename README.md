@@ -41,6 +41,10 @@ This repository adds:
 - `build.gradle.kts`: compiles the upstream sources (upstream's own Gradle build is not used) and gives
   upstream's `plugin.xml` this plugin's identity at build time (ID `librecvs`, name "LibreCVS",
   vendor "Developer Lab", since-build 261, no until-build). The upstream descriptor itself is not edited.
+  The version is declared only here; `buildPlugin` also writes `build/distributions/updatePlugins.xml` for the
+  plugin repository and logs the ZIP's SHA-256.
+- `CHANGE-NOTES.html`: the change notes ("What's New" in the IDE and in `updatePlugins.xml`), one `<h2>` section
+  per version, newest first; a release adds its section at the top.
 - `src/test/kotlin`: tests of root detection, registration, connections and packaging.
 
 ## Upstream edits

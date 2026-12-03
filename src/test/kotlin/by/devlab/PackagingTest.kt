@@ -1,6 +1,8 @@
 package by.devlab
 
 import com.intellij.CvsBundle
+import com.intellij.ide.plugins.PluginManagerCore
+import com.intellij.openapi.extensions.PluginId
 import com.intellij.testFramework.junit5.TestApplication
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -106,6 +108,36 @@ class PackagingTest {
         val groups = descriptor().children("extensions").flatMap { it.children("notificationGroup") }
         assertTrue(groups.any { it.getAttribute("id") == "LibreCVS" }, "no notification group LibreCVS")
     }
+
+    @Test
+    @DisplayName("Repository file describes the built plugin")
+    fun repositoryFileDescribesTheBuiltPlugin() {
+        val file = Path.of(checkNotNull(System.getProperty("librecvs.updatePluginsXml")) { "librecvs.updatePluginsXml is not set" })
+        check(Files.isRegularFile(file)) { "no repository file at $file" }
+        val repository = Files.newInputStream(file).use { DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(it) }.documentElement
+        assertEquals("plugin-repository", repository.tagName)
+        val category = repository.children("category").single()
+        assertEquals("VCS", category.getAttribute("name"))
+        val entry = category.children("idea-plugin").single()
+        val plugin = checkNotNull(PluginManagerCore.getPlugin(PluginId.getId("librecvs"))) { "plugin librecvs not loaded" }
+
+        assertEquals("https://devlab.by", entry.getAttribute("url"))
+        assertEquals(plugin.name, entry.text("name"))
+        assertEquals("librecvs", entry.text("id"))
+        assertEquals(plugin.version, entry.text("version"))
+        val ideaVersion = entry.children("idea-version").single()
+        assertEquals("261", ideaVersion.getAttribute("since-build"))
+        assertFalse(ideaVersion.hasAttribute("until-build"))
+        val vendor = entry.children("vendor").single()
+        assertEquals("Developer Lab", vendor.textContent)
+        assertEquals("https://devlab.by", vendor.getAttribute("url"))
+        assertEquals("https://devlab.by/plugins/LibreCVS-${plugin.version}.zip", entry.text("download-url"))
+        assertEquals("VCS", entry.text("tags"))
+        assertEquals(plugin.description.orEmpty().trim(), entry.text("description").trim())
+        assertEquals(plugin.changeNotes.orEmpty().trim(), entry.text("change-notes").trim())
+    }
+
+    private fun Element.text(tag: String): String = children(tag).single().textContent
 
     /** The root element of the packaged plugin descriptor. */
     private fun descriptor(): Element =

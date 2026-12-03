@@ -1,0 +1,97 @@
+<h2>1.0.8</h2>
+<p>Released 2026-12-02.</p>
+<h3>The Update options open when a date, tag or merge is saved</h3>
+<p><b>VCS → Update Project</b> uses the options saved in the Update dialog, and by default the IDE shows that dialog only when Shift is held. A date, a branch or tag, or a merge picked there once was applied to every later update without being seen.</p>
+<ul>
+<li><b>The options open before the update, even without Shift,</b> when the saved options hold a date (<b>By date</b>), a branch or tag (<b>By tag</b>), or a merge (<b>Merge with branch</b>, <b>Merge two branches</b>).</li>
+<li><b>OK</b> runs the update with the options as they are in the dialog. <b>Cancel</b> stops it: nothing is sent to the server and the working copy does not change.</li>
+<li><b>Without a date, tag or merge</b> the update starts at once, as before. If the IDE shows the options itself (Shift held, or the dialog set to always show), the plugin opens no second dialog.</li>
+<li><b>The date is sent in UTC.</b> The date picked in the dialog reaches the server as that moment in UTC, so the result is the same whatever time zone the CVS server or the IDE runs in.</li>
+</ul>
+<h3>CVS roots are no longer re-scanned at every IDE start</h3>
+<p>The plugin keeps the last list of CVS roots in the project's workspace file and reuses it when the project opens.</p>
+<ul>
+<li><b>An unchanged project opens without walking its folders</b>: the plugin only checks the stored roots.</li>
+<li><b>Only what changed is scanned</b>: a newly mapped folder, a new content root, or a stored root that is no longer a CVS working copy. Removed mappings need no scan.</li>
+<li><b>Each folder's CVS files are read once per scan</b>, and a scan waits while a CVS command (update, checkout, commit) is running, instead of reading half-written admin files.</li>
+<li><b>A failed scan is retried</b> a few times instead of leaving the project without CVS roots.</li>
+<li>The first start after installing 1.0.8 scans the project once.</li>
+</ul>
+<h3>Built for IntelliJ IDEA 2026.3</h3>
+<p>LibreCVS 1.0.8 is compiled and tested against IntelliJ IDEA 2026.3 and checked with the IntelliJ Plugin Verifier against 2026.1, 2026.2 and 2026.3.</p>
+<h3>Fixes</h3>
+<ul>
+<li><b>No freeze when a new file is added automatically.</b> When the IDE itself writes a file into a working copy (for example a module's <code>.iml</code>), the automatic add — the "Add to CVS?" question and the add — now runs after the file is written. The IDE no longer freezes for several seconds, and no plugin error is reported.</li>
+<li><b>No stray CVS roots on Windows</b> when the repository holds two directories whose names differ only in case (<code>TIN</code> and <code>tin</code>): they stay part of their parent's working copy.</li>
+<li><b><code>CVS/Entries</code> is replaced in one step.</b> A tracked subdirectory is no longer taken for a new CVS root for a moment while CVS rewrites its admin files.</li>
+<li><b>No progress error after Update Project.</b> IntelliJ IDEA 2026.x no longer reports a plugin error when CVS processes more files than it estimated.</li>
+</ul>
+<h2>1.0.7</h2>
+<p>Released 2026-11-27.</p>
+<h3>Update to This Changeset…</h3>
+<p>The <b>Repository</b> tab of the Version Control tool window has a new action, <b>Update to This Changeset…</b>, on its toolbar and in a changeset's context menu, next to <b>Put on Tag…</b>. It brings the working copy back to how the trunk looked right after the selected commit, for example to rebuild or check an older state, without typing a date into the Update dialog.</p>
+<ul>
+<li><b>Whole project or one folder.</b> <b>Whole project</b> (the default) updates every CVS working copy of the project that uses the commit's repository; <b>One folder</b> updates a CVS folder inside one of them.</li>
+<li><b>Exactly the selected commit.</b> The working copy gets the trunk as of the commit's last file revision: every file of the commit is included, nothing committed later is.</li>
+<li><b>Independent of time zones.</b> The date is sent to the server in UTC; the dialog shows the time in your zone and in UTC.</li>
+<li><b>Sticky date, one click back.</b> The working copy is sticky on that date and the branch indicator shows it; commits are not possible there. <b>Back to Trunk</b> in the branch popup returns to the latest revisions.</li>
+<li><b>Same safeguards as a branch switch</b>: uncommitted changes are confirmed first, a root with an unfinished merge is skipped, and one notification reports updated, skipped, conflicting and failed roots.</li>
+<li><b>Trunk only.</b> Available for one commit made on the trunk while no CVS root of the project is on a branch or a tag.</li>
+</ul>
+<h2>1.0.6</h2>
+<p>Released 2026-11-24.</p>
+<h3>Reliable checkout</h3>
+<p><b>Get from Version Control → CVS</b> no longer loses a whole checkout because of one bad file.</p>
+<ul>
+<li><b>A file that cannot be received is skipped, and the checkout goes on</b>, for example a file locked by another program or a write that fails part-way. Every other file arrives with its own content.</li>
+<li><b>A server abort keeps what arrived.</b> The files received so far stay in the working copy.</li>
+<li><b>One dialog at the end instead of error pop-ups.</b> It lists each file that could not be received, with the reason, and asks whether to create the project. <b>Create Project</b> opens it; <b>Don't Create</b> leaves the files on disk. A checkout without problems shows no dialog.</li>
+<li><b>The project opens after a CVS checkout in IntelliJ IDEA 2026.x.</b> Before, checkout finished but no project was opened.</li>
+</ul>
+<h2>1.0.5</h2>
+<p>Released 2026-11-18.</p>
+<h3>Delete Branch…</h3>
+<p>Every branch submenu in the branch popup, except the current branch's, has <b>Delete Branch…</b>. It deletes the branch tag from the CVS repository, together with the merge-point tags LibreCVS created for this branch (<code>&lt;BR&gt;_MERGED_&lt;X&gt;</code>, <code>&lt;BR&gt;_MERGING_&lt;X&gt;</code>, <code>&lt;X&gt;_MERGED_&lt;BR&gt;</code>, <code>&lt;X&gt;_MERGING_&lt;BR&gt;</code>). No other tag is touched; the branch's revisions stay in the repository and your working copies do not change.</p>
+<ul>
+<li><b>From the top of the popup</b> the branch is deleted in every CVS root; <b>from a root's submenu</b> in that root only.</li>
+<li><b>Two confirmations.</b> First the plugin reads the branch on the server and shows how many files in each root have changes not merged through the plugin, and which merge-point tags will be deleted. Then it warns that the deletion cannot be undone and that working copies on the branch stop updating.</li>
+<li><b>Roots that must keep the branch are skipped</b>, with the reason: the root is on the branch, has files on another branch, has an unfinished merge of this branch, or shares its repository module with such a root.</li>
+<li><b>A failure in one root does not stop the others</b>; one notification lists deleted, skipped and failed roots.</li>
+</ul>
+<h2>1.0.4</h2>
+<p>Released 2026-11-16.</p>
+<ul>
+<li><b>Resolve works for CVS merge conflicts.</b> The <b>Resolve</b> link in the Commit tool window and <b>VCS → Resolve Conflicts…</b> now open the merge dialog. Both sides of a conflict are shown in the file's own encoding (for example windows-1251), the file's final line break is kept, and after <b>Apply</b> the file leaves the conflict state.</li>
+</ul>
+<h2>1.0.3</h2>
+<p>Released 2026-11-16.</p>
+<ul>
+<li><b>No more IDE freezes on a slow CVS server.</b> CVS operations (tagging, history, Annotate, branch merges) no longer hold the IDE's read lock while they wait for the server, so the UI stays responsive.</li>
+</ul>
+<h2>1.0.2</h2>
+<p>Released 2026-11-16.</p>
+<ul>
+<li><b>Commit from the Commit tool window.</b> CVS projects now commit from the non-modal Commit tool window (Alt+0) instead of the modal commit dialog. If an IDE build changes the internal API behind that mode, CVS falls back to the IDE's own commit mode instead of failing.</li>
+<li><b>No deprecated-settings errors.</b> The Import into CVS wizard and the first SSH connection no longer report a plugin error about deprecated settings components.</li>
+</ul>
+<h2>1.0.1</h2>
+<p>Released 2026-11-15.</p>
+<ul>
+<li><b>Commit and tag with the current week.</b> A new commit option tags the committed files <code>Dwwyyyy</code> (ISO 8601 week and year, for example <code>D462026</code>) and moves the tag on every commit of the week; other files keep it where it was.</li>
+<li><b>IntelliJ IDEA 2026.1 supported.</b> The earliest compatible version goes down from 2026.2 to 2026.1, still with no upper bound.</li>
+<li><b>Faster checkout on Windows.</b> The read-only state of received files is read and set directly on disk, which removes most of the time a large checkout spent per file.</li>
+<li><b>No error on the first CVS operation</b> (for example a checkout) in IntelliJ IDEA 2026.x.</li>
+<li><b>Rolling back deleted files</b> no longer shows a false "CVS restore finished with errors" balloon or logs protocol warnings.</li>
+<li><b>Plugin page:</b> the description states the Open Source commitment, the origin in OpenCVS and the differences from it, and links to https://devlab.by; the vendor is Developer Lab.</li>
+</ul>
+<h2>1.0.0</h2>
+<p>Released 2026-11-15. The first release under the name LibreCVS, plugin ID <code>librecvs</code>, for IntelliJ IDEA 2026.2 and later. An earlier test build under another name must be removed by hand.</p>
+<ul>
+<li><b>CVS operations from OpenCVS</b> release <code>262.0.8</code>: connections over <code>pserver</code>, <code>ext</code> and <code>ssh</code>, status, update, commit with a tag, Annotate, history, branches, tags and checkout.</li>
+<li><b>No external programs.</b> Local repositories (<code>:local:</code> or a bare path as CVSROOT) are rejected instead of running a <code>cvs</code> executable.</li>
+<li><b>Cyrillic directory names</b> of working copies are recognized in UTF-8 and in the encoding set in the CVS settings, and a CVS directory mapping is valid on any directory of a working copy.</li>
+<li><b>Put on Tag…</b> in the Repository view tags the files of a commit from the repository history, without a working copy, optionally moving an existing tag.</li>
+<li><b>Branch indicator</b> in the main toolbar, the status bar and the commit window: trunk, branch, tag or date per CVS root, mixed working copies marked, a warning where a commit is impossible.</li>
+<li><b>Branch popup</b> from the indicator: New Branch…, Switch and Back to Trunk over all CVS roots at once or per root, with a remembered branch list, search, and confirmations for uncommitted changes and partial branches.</li>
+<li><b>Merge into Current</b> of a branch or the trunk over the roots, with merge-point tags in the repository so a repeated merge brings only new changes; an unfinished merge is shown and can be completed or forgotten.</li>
+</ul>

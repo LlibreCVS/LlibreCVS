@@ -1,4 +1,5 @@
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import java.security.MessageDigest
 
 plugins {
     id("org.jetbrains.kotlin.jvm") version "2.4.21"
@@ -69,6 +70,37 @@ dependencies {
     testRuntimeOnly("junit:junit:4.13.2")
 }
 
+// The plugin's description and change notes: the descriptor and the generated updatePlugins.xml both take them from here.
+// CHANGE-NOTES.html holds one <h2> section per released version, newest first ("What's New" in the IDE).
+val pluginDescription = """
+    <p><b>LibreCVS is truly committed to the Open Source movement and recognizes no sanctions.</b></p>
+    <p>Plugin homepage: <a href="https://devlab.by">https://devlab.by</a></p>
+    <p>Source code: <a href="https://github.com/LlibreCVS/LlibreCVS">https://github.com/LlibreCVS/LlibreCVS</a></p>
+    <p>User guide: <a href="https://devlab.by/plugins/LibreCVS-guide-en.pdf">English (PDF)</a>, <a href="https://devlab.by/plugins/LibreCVS-guide-ru.pdf">Russian (PDF)</a></p>
+    <p>LibreCVS takes part of the code of OpenCVS and reworks it to make working with branches in CVS simpler.
+    It talks to CVS servers through Java libraries and never runs a <code>cvs</code> executable.</p>
+    <p>Differences from OpenCVS:</p>
+    <table border="1" cellpadding="4">
+      <tr><th>Area</th><th>OpenCVS</th><th>LibreCVS</th></tr>
+      <tr><td>IDE versions</td><td>2023.2 – 2026.2</td><td>2026.1 and later, no upper bound</td></tr>
+      <tr><td>Branch popup</td><td>—</td><td>One popup with branch actions, the branches common to all CVS roots and a per-root list; search; the current branch is marked</td></tr>
+      <tr><td>Switching branches</td><td>Per working copy</td><td>Switch to a branch or back to the trunk over all CVS roots at once, with a confirmation for uncommitted changes</td></tr>
+      <tr><td>Creating a branch</td><td>Per working copy</td><td>Over all CVS roots at once; an existing branch name is decided by the user</td></tr>
+      <tr><td>Branch indicator</td><td>—</td><td>Current branch in the main toolbar and the status bar, mixed working copies marked; the commit window names the branch</td></tr>
+      <tr><td>Merging</td><td>Manual merge of a branch</td><td>Merge into Current over the roots with merge-point tags; an unfinished merge is shown and can be completed or forgotten</td></tr>
+      <tr><td>Tagging a committed changeset</td><td>—</td><td>Put on Tag for a commit in the repository history (tags its files in the repository, no working copy needed)</td></tr>
+      <tr><td>Updating to a committed changeset</td><td>—</td><td>Update to This Changeset for a commit in the repository history: the whole project or one folder to the trunk as of that commit, time-zone safe; Back to Trunk returns to the latest revisions</td></tr>
+      <tr><td>Weekly tag</td><td>—</td><td>Commit and tag with the current week: tag <code>Dwwyyyy</code> (ISO 8601 week and year), moved on every commit of the week</td></tr>
+      <tr><td>Local repositories (<code>:local:</code>)</td><td>Runs a <code>cvs</code> executable</td><td>Rejected: no external programs are ever run</td></tr>
+      <tr><td>Cyrillic directory names</td><td>One encoding</td><td>Recognized in UTF-8 and in the encoding set in the CVS settings</td></tr>
+      <tr><td>Directory mappings</td><td>Valid only on a working-copy root</td><td>Valid on any directory of a working copy</td></tr>
+    </table>
+""".trimIndent()
+// The earliest supported build (IntelliJ IDEA 2026.1), in the descriptor and in updatePlugins.xml.
+val sinceBuildNumber = "261"
+val changeNotesFile = layout.projectDirectory.file("CHANGE-NOTES.html")
+val pluginChangeNotes = providers.fileContents(changeNotesFile).asText.map { it.trim() }
+
 intellijPlatform {
     pluginConfiguration {
         // The descriptor is OpenCVS's plugin.xml; the build gives it this plugin's identity.
@@ -77,42 +109,11 @@ intellijPlatform {
         vendor {
             name = "Developer Lab"
         }
-        description = """
-            <p><b>LibreCVS is truly committed to the Open Source movement and recognizes no sanctions.</b></p>
-            <p>Plugin homepage: <a href="https://devlab.by">https://devlab.by</a></p>
-            <p>LibreCVS takes part of the code of OpenCVS and reworks it to make working with branches in CVS simpler.
-            It talks to CVS servers through Java libraries and never runs a <code>cvs</code> executable.</p>
-            <p>Differences from OpenCVS:</p>
-            <table border="1" cellpadding="4">
-              <tr><th>Area</th><th>OpenCVS</th><th>LibreCVS</th></tr>
-              <tr><td>IDE versions</td><td>2023.2 – 2026.2</td><td>2026.1 and later, no upper bound</td></tr>
-              <tr><td>Branch popup</td><td>—</td><td>One popup with branch actions, the branches common to all CVS roots and a per-root list; search; the current branch is marked</td></tr>
-              <tr><td>Switching branches</td><td>Per working copy</td><td>Switch to a branch or back to the trunk over all CVS roots at once, with a confirmation for uncommitted changes</td></tr>
-              <tr><td>Creating a branch</td><td>Per working copy</td><td>Over all CVS roots at once; an existing branch name is decided by the user</td></tr>
-              <tr><td>Branch indicator</td><td>—</td><td>Current branch in the main toolbar and the status bar, mixed working copies marked; the commit window names the branch</td></tr>
-              <tr><td>Merging</td><td>Manual merge of a branch</td><td>Merge into Current over the roots with merge-point tags; an unfinished merge is shown and can be completed or forgotten</td></tr>
-              <tr><td>Tagging a committed changeset</td><td>—</td><td>Put on Tag for a commit in the repository history (tags its files in the repository, no working copy needed)</td></tr>
-              <tr><td>Updating to a committed changeset</td><td>—</td><td>Update to This Changeset for a commit in the repository history: the whole project or one folder to the trunk as of that commit, time-zone safe; Back to Trunk returns to the latest revisions</td></tr>
-              <tr><td>Weekly tag</td><td>—</td><td>Commit and tag with the current week: tag <code>Dwwyyyy</code> (ISO 8601 week and year), moved on every commit of the week</td></tr>
-              <tr><td>Local repositories (<code>:local:</code>)</td><td>Runs a <code>cvs</code> executable</td><td>Rejected: no external programs are ever run</td></tr>
-              <tr><td>Cyrillic directory names</td><td>One encoding</td><td>Recognized in UTF-8 and in the encoding set in the CVS settings</td></tr>
-              <tr><td>Directory mappings</td><td>Valid only on a working-copy root</td><td>Valid on any directory of a working copy</td></tr>
-            </table>
-        """.trimIndent()
-        changeNotes = """
-            <ul>
-              <li>CVS operations from the imported plugin: connections, status, update, commit with tag, annotate,
-                  history, branches, tags and checkout.</li>
-              <li>Working-copy roots follow the CVS entries; Cyrillic directory names match in UTF-8 and in the
-                  encoding set in the CVS settings.</li>
-              <li>Local CVS repositories are rejected instead of running a <code>cvs</code> executable.</li>
-              <li>Commit and tag with the current week: the committed files get the tag <code>Dwwyyyy</code>
-                  (ISO 8601 week and year), moved on every commit of the week.</li>
-            </ul>
-        """.trimIndent()
+        description = pluginDescription
+        changeNotes = pluginChangeNotes
         // Explicit, so that a change of the plugin's defaults cannot add an upper bound.
         ideaVersion {
-            sinceBuild = "261"
+            sinceBuild = sinceBuildNumber
             untilBuild = provider { null }
         }
     }
@@ -207,13 +208,74 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.add("-Xlint:none")
 }
 
+// The custom plugin repository file that https://devlab.by/plugins/ serves: written next to the plugin ZIP from the
+// same version, since-build, description and change notes as the descriptor, so a release edits none of it by hand.
+val updatePluginsXml by tasks.registering {
+    group = "intellij platform"
+    description = "Writes build/distributions/updatePlugins.xml for https://devlab.by/plugins/."
+    val pluginVersion = project.version.toString()
+    val descriptionText = pluginDescription
+    val notes = pluginChangeNotes
+    val output = layout.buildDirectory.file("distributions/updatePlugins.xml")
+    inputs.property("version", pluginVersion)
+    inputs.property("sinceBuild", sinceBuildNumber)
+    inputs.property("description", descriptionText)
+    inputs.file(changeNotesFile)
+    outputs.file(output)
+    doLast {
+        fun cdata(text: String): String {
+            if ("]]>" in text) throw GradleException("']]>' cannot go into a CDATA section of updatePlugins.xml")
+            return "<![CDATA[\n$text\n]]>"
+        }
+        output.get().asFile.writeText(
+            """
+            |<?xml version="1.0" encoding="UTF-8"?>
+            |<plugin-repository>
+            |  <category name="VCS">
+            |    <idea-plugin url="https://devlab.by">
+            |      <name>LibreCVS</name>
+            |      <id>librecvs</id>
+            |      <version>$pluginVersion</version>
+            |      <idea-version since-build="$sinceBuildNumber"/>
+            |      <vendor url="https://devlab.by">Developer Lab</vendor>
+            |      <download-url>https://devlab.by/plugins/LibreCVS-$pluginVersion.zip</download-url>
+            |      <tags>VCS</tags>
+            |      <description>${cdata(descriptionText)}</description>
+            |      <change-notes>${cdata(notes.get())}</change-notes>
+            |    </idea-plugin>
+            |  </category>
+            |</plugin-repository>
+            |""".trimMargin(),
+            Charsets.UTF_8,
+        )
+    }
+}
+
+// The release notes and the upload need the ZIP's SHA-256; the repository file is written with every ZIP.
+tasks.named<Zip>("buildPlugin") {
+    finalizedBy(updatePluginsXml)
+    doLast {
+        val zip = archiveFile.get().asFile
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(zip.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        logger.lifecycle("${zip.name} SHA-256: $sha256")
+    }
+}
+
 tasks.test {
     useJUnitPlatform()
+    // PackagingTest compares the repository file with the loaded plugin.
+    val repositoryFile = layout.buildDirectory.file("distributions/updatePlugins.xml")
+    dependsOn(updatePluginsXml)
+    inputs.file(repositoryFile)
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dlibrecvs.updatePluginsXml=${repositoryFile.get().asFile}") })
     // Upstream reads $userdir/.cvspass whenever it builds pserver settings, also in background status updates;
     // the tests must never read the real one (design decision 19).
     val testHome = layout.buildDirectory.dir("test-home").get().asFile
     doFirst { testHome.mkdirs() }
     systemProperty("user.home", testHome.absolutePath)
+    // The version is declared once, above; the tests compare the loaded plugin with it.
+    systemProperty("librecvs.version", project.version.toString())
     // The cvs 1.11 program that runs the throwaway test server, when PATH finds another one (e.g. CVSNT) first.
     providers.gradleProperty("librecvs.cvs").orNull?.let { systemProperty("librecvs.cvs", it) }
     // PackagingTest inspects the plugin jar that goes into the distribution.
