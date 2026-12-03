@@ -48,7 +48,7 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
                     "lacks the branch ${source.name}"
                 target == null || MixedScan.count(root) > 0 -> "not on the trunk or a branch"
                 target == sourceName(source) -> "already on ${source.text}"
-                else -> merges.unfinished(root)?.let { "unfinished merge of ${it.source}" }
+                else -> merges.unfinished(root)?.let { "$UNFINISHED_MERGE ${it.source}" }
             }
             Step(root, name, target, skip)
         }

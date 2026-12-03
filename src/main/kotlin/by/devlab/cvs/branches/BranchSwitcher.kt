@@ -75,13 +75,22 @@ sealed interface SwitchTarget {
 sealed interface ReportAction {
     /** Opens the merge dialog for the [files] that still have conflicts; [binary] ones are kept while they exist. */
     data class ResolveConflicts(val files: List<Path>, val binary: List<Path> = emptyList()) : ReportAction
+
+    /** Puts the working-copy [roots] back on the trunk the way the branch popup's Back to Trunk does. */
+    data class BackToTrunk(val roots: List<Path>) : ReportAction
+
+    /** Opens the branch popup, where a root's submenu shows its unfinished merge. */
+    data object ShowMerge : ReportAction
 }
+
+/** How every skip reason for a root's unfinished merge starts (notification-actions decision 11). */
+internal const val UNFINISHED_MERGE = "unfinished merge of"
 
 /**
  * What an action over the roots did, for its one notification (design decision 9): the roots switched (or given the
  * branch), the roots skipped with the reason, the files left with conflicts and the roots that failed with the error.
  * [conflictFiles] are the conflicting files as absolute paths, [binaryConflictFiles] those of them CVS merged as binary
- * files (notification-actions decisions 6, 12).
+ * files, and [backToTrunk] the roots an update to a date updated (notification-actions decisions 2, 6, 12).
  */
 data class BranchReport(
     val title: String,
@@ -93,11 +102,14 @@ data class BranchReport(
     val notes: List<String> = emptyList(),
     val conflictFiles: List<Path> = emptyList(),
     val binaryConflictFiles: List<Path> = emptyList(),
+    val backToTrunk: List<Path> = emptyList(),
 ) {
-    /** The next steps the notification offers, in this order (notification-actions decision 6). */
+    /** The next steps the notification offers, in this order (notification-actions decisions 6, 11). */
     val actions: List<ReportAction>
         get() = buildList {
             if (conflictFiles.isNotEmpty()) add(ReportAction.ResolveConflicts(conflictFiles, binaryConflictFiles))
+            if (backToTrunk.isNotEmpty()) add(ReportAction.BackToTrunk(backToTrunk))
+            if (skipped.any { (_, reason) -> reason.startsWith(UNFINISHED_MERGE) }) add(ReportAction.ShowMerge)
         }
 
     /** One line per kind: `Switched: a, b`, `Skipped: b: already on X`, `Conflicts: a/f`, `Failed: a: error`. */
@@ -140,7 +152,7 @@ class BranchSwitcher internal constructor(
             val owner = if (target is SwitchTarget.Date) workingCopyRoot(root) ?: root else root
             val state = BranchState.read(owner)
             // The merged edits must not travel to another branch (cvs-branch-merge decision 15).
-            val unfinished = merges.unfinished(owner)?.let { "unfinished merge of ${it.source}" }
+            val unfinished = merges.unfinished(owner)?.let { "$UNFINISHED_MERGE ${it.source}" }
             val skip = unfinished ?: when (target) {
                 is SwitchTarget.Branch -> when {
                     lists.list(root)?.branches?.contains(target.name) != true -> "lacks the branch ${target.name}"
@@ -173,6 +185,7 @@ class BranchSwitcher internal constructor(
         val choice = if (changes.isEmpty()) SwitchChoice.SWITCH else prompts.confirmSwitch(project, target.verb, target.text, changes)
         if (choice == SwitchChoice.CANCEL) return null
         val switched = ArrayList<String>()
+        val updated = ArrayList<Path>()
         var conflicts = Conflicts()
         val failed = ArrayList<Pair<String, String>>()
         val active = steps.filter { it.skip == null }
@@ -184,6 +197,7 @@ class BranchSwitcher internal constructor(
                     continue
                 }
                 switched += step.name
+                updated.add(step.root)
                 conflicts += result.conflicts
             }
         }
@@ -206,10 +220,19 @@ class BranchSwitcher internal constructor(
         val report = BranchReport(
             title, switched, skipped, conflicts.names, failed, switchedLabel = label, notes = notes,
             conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary,
+            backToTrunk = if (target is SwitchTarget.Date) backToTrunk(updated) else emptyList(),
         )
         CvsRunner.notify(project, report)
         return report
     }
+
+    /**
+     * The working-copy roots that hold the [updated] paths of an update to a date, each once: a root itself, a folder's
+     * root (notification-actions decision 2).
+     */
+    private fun backToTrunk(updated: List<Path>): List<Path> =
+        updated.map { path -> workingCopyRoot(path)?.takeIf { it != path.toAbsolutePath().normalize() } ?: path }
+            .distinctBy { it.toAbsolutePath().normalize() }
 
     /** What updating one root did: the CVS [error], or null, and the files left with [conflicts]. */
     internal data class UpdateResult(val error: String?, val conflicts: Conflicts)

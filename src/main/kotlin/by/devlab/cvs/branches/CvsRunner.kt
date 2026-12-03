@@ -84,6 +84,8 @@ internal object CvsRunner {
         for (action in report.actions) {
             when (action) {
                 is ReportAction.ResolveConflicts -> notification.addAction(NotificationAction.create("Resolve Conflicts…") { _, _ -> })
+                is ReportAction.BackToTrunk -> notification.addAction(NotificationAction.create("Back to Trunk") { _, _ -> })
+                ReportAction.ShowMerge -> notification.addAction(NotificationAction.create("Show Merge") { _, _ -> })
             }
         }
         notification.notify(project)

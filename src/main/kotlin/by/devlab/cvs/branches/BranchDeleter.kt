@@ -153,7 +153,7 @@ class BranchDeleter(private val project: Project, private val prompts: BranchPro
         return when {
             BranchState.read(root) == BranchState(BranchKind.BRANCH, branch) -> "on $branch"
             MixedScan.count(root) > 0 -> "has files on another branch"
-            merge != null && (merge.source == branch || merge.target == branch) -> "unfinished merge of ${merge.source} into ${merge.target}"
+            merge != null && (merge.source == branch || merge.target == branch) -> "$UNFINISHED_MERGE ${merge.source} into ${merge.target}"
             else -> null
         }
     }
