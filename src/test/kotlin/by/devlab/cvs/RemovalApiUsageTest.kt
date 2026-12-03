@@ -17,24 +17,25 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.readBytes
 
 /**
- * Capability vcs-registration, requirements "Plugin uses no VCS action API scheduled for removal" and "Plugin does not
- * use the checkout method scheduled for removal".
+ * Capability vcs-registration, requirements "Plugin uses no VCS action API scheduled for removal", "Plugin does not
+ * use the checkout method scheduled for removal" and "Plugin uses no UI or service lookup API scheduled for removal".
  *
- * Reads the constant pool of every class file of the plugin's compiled output (the code sources of the upstream Java
- * classes and of the plugin's Kotlin classes) and fails naming every class that references a forbidden platform API.
+ * Reads every class file of the plugin's compiled output (the code sources of the upstream Java classes and of the
+ * plugin's Kotlin classes) and fails naming every class that uses a forbidden platform API: a class reference, a
+ * method name, a method call or a declared method (see [Forbidden]).
  */
 class RemovalApiUsageTest {
 
     @Test
     @DisplayName("No class references the VCS action context")
     fun noClassReferencesTheVcsActionContext() {
-        assertNoReferences(VCS_CONTEXT)
+        assertNoUses(VCS_CONTEXT)
     }
 
     @Test
     @DisplayName("No class references the file-path factory holder")
     fun noClassReferencesTheFilePathFactoryHolder() {
-        assertNoReferences(VCS_CONTEXT_FACTORY_SERVICE)
+        assertNoUses(VCS_CONTEXT_FACTORY_SERVICE)
     }
 
     @Test
@@ -43,14 +44,13 @@ class RemovalApiUsageTest {
         // The platform's VcsContextWrapper implements VcsContext in 2026.1-2026.3. When a platform update removes it
         // together with VcsContext, use any other platform class that references a forbidden name.
         val resource = "com/intellij/openapi/vcs/actions/VcsContextWrapper.class"
-        val bytes = checkNotNull(javaClass.classLoader.getResourceAsStream(resource)) { "$resource not found" }.use { it.readAllBytes() }
-        assertEquals(listOf(resource), offenders(mapOf(resource to bytes), VCS_CONTEXT))
+        assertEquals(listOf(resource), offenders(mapOf(resource to platformClass(resource)), VCS_CONTEXT))
     }
 
     @Test
     @DisplayName("No class names the checkout method scheduled for removal")
     fun noClassNamesTheCheckoutMethodScheduledForRemoval() {
-        assertNoReferences(DO_CHECKOUT)
+        assertNoUses(DO_CHECKOUT)
     }
 
     @Test
@@ -59,40 +59,98 @@ class RemovalApiUsageTest {
         // The platform's VcsCloneComponentStub calls CheckoutProvider.doCheckout in 2026.1-2026.3. When a platform
         // update removes it, use any other platform class file that calls doCheckout.
         val resource = "com/intellij/openapi/vcs/ui/VcsCloneComponentStub.class"
-        val bytes = checkNotNull(javaClass.classLoader.getResourceAsStream(resource)) { "$resource not found" }.use { it.readAllBytes() }
-        assertEquals(listOf(resource), offenders(mapOf(resource to bytes), DO_CHECKOUT))
+        assertEquals(listOf(resource), offenders(mapOf(resource to platformClass(resource)), DO_CHECKOUT))
     }
 
-    private fun assertNoReferences(forbidden: String) {
+    @Test
+    @DisplayName("No class uses the toolbar action button")
+    fun noClassUsesTheToolbarActionButton() {
+        assertNoUses(DUMB_AWARE_ACTION_BUTTON, ADD_EXTRA_ACTION_BUTTON)
+    }
+
+    @Test
+    @DisplayName("No class installs a popup with the old handler")
+    fun noClassInstallsAPopupWithTheOldHandler() {
+        assertNoUses(INSTALL_POPUP_HANDLER)
+    }
+
+    @Test
+    @DisplayName("No class passes a browse title and description")
+    fun noClassPassesABrowseTitleAndDescription() {
+        assertNoUses(BROWSE_TITLE_AND_DESCRIPTION)
+    }
+
+    @Test
+    @DisplayName("No class creates a list renderer with the old factory")
+    fun noClassCreatesAListRendererWithTheOldFactory() {
+        assertNoUses(SIMPLE_LIST_CELL_RENDERER_CREATE)
+    }
+
+    @Test
+    @DisplayName("No class declares the old wizard help method")
+    fun noClassDeclaresTheOldWizardHelpMethod() {
+        assertNoUses(GET_HELP_ID)
+    }
+
+    @Test
+    @DisplayName("No class references the service manager")
+    fun noClassReferencesTheServiceManager() {
+        assertNoUses(SERVICE_MANAGER)
+    }
+
+    @Test
+    @DisplayName("The scan finds every planted use")
+    fun theScanFindsEveryPlantedUse() {
+        val fixture = classFiles(codeSource(RemovalApiFixture::class.java)).filterKeys { it.startsWith(FIXTURE_PREFIX) }
+        assertTrue(fixture.isNotEmpty(), "no class file of $FIXTURE_PREFIX found")
+        val missed = UI_AND_SERVICE_LOOKUP.filter { entry -> offenders(fixture, entry).isEmpty() }
+        assertTrue(
+            missed.isEmpty(),
+            "entries that found no planted use in ${fixture.keys.sorted()}:\n" + missed.joinToString("\n") { it.label },
+        )
+    }
+
+    private fun assertNoUses(vararg forbidden: Forbidden) {
         val classes = pluginClassFiles()
         assertTrue(
             "com/intellij/cvsSupport2/actions/AbstractAction.class" in classes,
             "the scan did not read AbstractAction.class; read ${classes.size} class files",
         )
-        val offenders = offenders(classes, forbidden)
-        assertTrue(offenders.isEmpty(), "classes referencing $forbidden:\n" + offenders.joinToString("\n"))
+        val failures = forbidden.mapNotNull { entry ->
+            offenders(classes, entry).takeIf { it.isNotEmpty() }
+                ?.let { "classes using ${entry.label}:\n" + it.joinToString("\n") }
+        }
+        assertTrue(failures.isEmpty(), failures.joinToString("\n"))
     }
 
-    /** The class files of [classes] (path -> bytes) that reference [forbidden], sorted by path. */
-    private fun offenders(classes: Map<String, ByteArray>, forbidden: String): List<String> =
-        classes.filterValues { forbidden in forbiddenNamesIn(it) }.keys.sorted()
+    /** The class files of [classes] (path -> bytes) that use [forbidden], sorted by path. */
+    private fun offenders(classes: Map<String, ByteArray>, forbidden: Forbidden): List<String> =
+        classes.filterValues { forbidden in forbiddenIn(it) }.keys.sorted()
+
+    private fun platformClass(resource: String): ByteArray =
+        checkNotNull(javaClass.classLoader.getResourceAsStream(resource)) { "$resource not found" }.use { it.readAllBytes() }
 
     /** Class files (path inside the output -> bytes) of the code sources of the upstream and the Kotlin classes. */
     private fun pluginClassFiles(): Map<String, ByteArray> {
-        val sources = listOf(AbstractAction::class.java, CheckoutCompletion::class.java).map(::codeSource).distinct()
         val result = mutableMapOf<String, ByteArray>()
-        for (source in sources) {
-            if (source.isDirectory()) {
-                Files.walk(source).use { paths ->
-                    paths.filter { it.extension == "class" }.forEach {
-                        result[source.relativize(it).toString().replace('\\', '/')] = it.readBytes()
-                    }
+        listOf(AbstractAction::class.java, CheckoutCompletion::class.java).map(::codeSource).distinct()
+            .forEach { result.putAll(classFiles(it)) }
+        return result
+    }
+
+    /** Class files (path inside [source] -> bytes) of a directory or jar. */
+    private fun classFiles(source: Path): Map<String, ByteArray> {
+        val result = mutableMapOf<String, ByteArray>()
+        if (source.isDirectory()) {
+            Files.walk(source).use { paths ->
+                paths.filter { it.extension == "class" }.forEach {
+                    result[source.relativize(it).toString().replace('\\', '/')] = it.readBytes()
                 }
-            } else {
-                JarFile(source.toFile()).use { jar ->
-                    jar.entries().asSequence().filter { it.name.endsWith(".class") }.forEach { entry ->
-                        result[entry.name] = jar.getInputStream(entry).use { it.readAllBytes() }
-                    }
+            }
+        } else {
+            JarFile(source.toFile()).use { jar ->
+                jar.entries().asSequence().filter { it.name.endsWith(".class") }.forEach { entry ->
+                    result[entry.name] = jar.getInputStream(entry).use { it.readAllBytes() }
                 }
             }
         }
@@ -113,50 +171,139 @@ class RemovalApiUsageTest {
         }
     }
 
+    /** A forbidden use of a platform API; [label] names it in failure messages. */
+    sealed interface Forbidden {
+        val label: String
+    }
+
+    /** A class reference: a `CONSTANT_Utf8` equal to the internal [name] or holding it as a descriptor (`L<name>;`). */
+    data class ClassRef(val name: String) : Forbidden {
+        override val label get() = "class $name"
+    }
+
+    /** A method name: a `CONSTANT_Utf8` exactly equal to [name] (a call or a declaration of any method so named). */
+    data class MethodName(val name: String) : Forbidden {
+        override val label get() = "method name $name"
+    }
+
+    /**
+     * A method call: a `CONSTANT_Methodref` or `CONSTANT_InterfaceMethodref` named [name] whose descriptor starts with
+     * [descriptorPrefix] and, when [owner] is given, whose class is [owner]. Owner-agnostic by default because javac
+     * and kotlinc write the receiver's static type as the owner of an inherited method.
+     */
+    data class MemberRef(val name: String, val descriptorPrefix: String, val owner: String? = null) : Forbidden {
+        override val label get() = "call ${owner?.let { "$it." } ?: ""}$name$descriptorPrefix"
+    }
+
+    /** A declared method: a `method_info` of the class named [name] with exactly [descriptor]. */
+    data class DeclaredMethod(val name: String, val descriptor: String) : Forbidden {
+        override val label get() = "declared method $name$descriptor"
+    }
+
     companion object {
-        const val VCS_CONTEXT = "com/intellij/openapi/vcs/actions/VcsContext"
-        const val VCS_CONTEXT_FACTORY_SERVICE = "com/intellij/openapi/vcs/actions/VcsContextFactory\$SERVICE"
+        private const val FIXTURE_PREFIX = "by/devlab/cvs/RemovalApiFixture"
 
-        const val DO_CHECKOUT = "doCheckout"
+        val VCS_CONTEXT = ClassRef("com/intellij/openapi/vcs/actions/VcsContext")
+        val VCS_CONTEXT_FACTORY_SERVICE = ClassRef("com/intellij/openapi/vcs/actions/VcsContextFactory\$SERVICE")
 
-        /** Internal names no plugin class may reference; follow-up changes add theirs. */
-        val FORBIDDEN = listOf(VCS_CONTEXT, VCS_CONTEXT_FACTORY_SERVICE)
+        val DO_CHECKOUT = MethodName("doCheckout")
 
-        /** Method names no plugin class may name, matched only by exact equality with a `CONSTANT_Utf8` entry. */
-        val FORBIDDEN_METHODS = listOf(DO_CHECKOUT)
+        val DUMB_AWARE_ACTION_BUTTON = ClassRef("com/intellij/ui/DumbAwareActionButton")
+        val ADD_EXTRA_ACTION_BUTTON = MemberRef("addExtraAction", "(Lcom/intellij/ui/AnActionButton;)")
+        val INSTALL_POPUP_HANDLER = MemberRef("installPopupHandler", "(Ljavax/swing/JComponent;")
+        val BROWSE_TITLE_AND_DESCRIPTION = MemberRef(
+            "addBrowseFolderListener",
+            "(Ljava/lang/String;Ljava/lang/String;Lcom/intellij/openapi/project/Project;" +
+                "Lcom/intellij/openapi/fileChooser/FileChooserDescriptor;",
+        )
+        val SIMPLE_LIST_CELL_RENDERER_CREATE = MemberRef("create", "", owner = "com/intellij/ui/SimpleListCellRenderer")
+        val GET_HELP_ID = DeclaredMethod("getHelpID", "()Ljava/lang/String;")
+        val SERVICE_MANAGER = ClassRef("com/intellij/openapi/components/ServiceManager")
 
-        /**
-         * The forbidden internal names that a `CONSTANT_Utf8` entry of the class file equals or holds as a descriptor,
-         * and the forbidden method names that an entry equals.
-         */
-        fun forbiddenNamesIn(classFile: ByteArray): Set<String> {
-            val strings = utf8Constants(classFile)
-            val types = FORBIDDEN.filter { name -> strings.any { it == name || it.contains("L$name;") } }
-            val methods = FORBIDDEN_METHODS.filter { it in strings }
-            return (types + methods).toSet()
-        }
+        /** The entries of "Plugin uses no UI or service lookup API scheduled for removal", proven by the fixture. */
+        val UI_AND_SERVICE_LOOKUP: List<Forbidden> = listOf(
+            DUMB_AWARE_ACTION_BUTTON, ADD_EXTRA_ACTION_BUTTON, INSTALL_POPUP_HANDLER, BROWSE_TITLE_AND_DESCRIPTION,
+            SIMPLE_LIST_CELL_RENDERER_CREATE, GET_HELP_ID, SERVICE_MANAGER,
+        )
 
-        /** The `CONSTANT_Utf8` entries of a class file's constant pool (JVMS 4.4). */
-        private fun utf8Constants(classFile: ByteArray): List<String> {
-            val input = DataInputStream(ByteArrayInputStream(classFile))
-            check(input.readInt() == 0xCAFEBABE.toInt()) { "not a class file" }
-            input.readUnsignedShort() // minor version
-            input.readUnsignedShort() // major version
-            val count = input.readUnsignedShort()
-            val result = mutableListOf<String>()
-            var index = 1
-            while (index < count) {
-                when (val tag = input.readUnsignedByte()) {
-                    1 -> result += input.readUTF()
-                    7, 8, 16, 19, 20 -> input.skipNBytes(2)
-                    15 -> input.skipNBytes(3)
-                    3, 4, 9, 10, 11, 12, 17, 18 -> input.skipNBytes(4)
-                    5, 6 -> { input.skipNBytes(8); index++ }
-                    else -> error("unknown constant pool tag $tag at index $index")
+        /** Every use no plugin class may make; follow-up changes add theirs. */
+        val FORBIDDEN: List<Forbidden> =
+            listOf(VCS_CONTEXT, VCS_CONTEXT_FACTORY_SERVICE, DO_CHECKOUT) + UI_AND_SERVICE_LOOKUP
+
+        /** The [FORBIDDEN] entries that a class file uses. */
+        fun forbiddenIn(classFile: ByteArray): Set<Forbidden> {
+            val contents = ClassFileContents.read(classFile)
+            return FORBIDDEN.filter { entry ->
+                when (entry) {
+                    is ClassRef -> contents.strings.any { it == entry.name || it.contains("L${entry.name};") }
+                    is MethodName -> entry.name in contents.strings
+                    is MemberRef -> contents.calls.any { call ->
+                        call.name == entry.name && call.descriptor.startsWith(entry.descriptorPrefix) &&
+                            (entry.owner == null || call.owner == entry.owner)
+                    }
+                    is DeclaredMethod ->
+                        contents.methods.any { it.name == entry.name && it.descriptor == entry.descriptor }
                 }
-                index++
+            }.toSet()
+        }
+    }
+
+    /** A method as named in a class file: its class (for a call), name and descriptor. */
+    private data class Method(val owner: String?, val name: String, val descriptor: String)
+
+    /**
+     * What the scan reads from a class file (JVMS 4.1, 4.4, 4.6): the `CONSTANT_Utf8` strings of the constant pool,
+     * the methods it calls (method and interface-method refs) and the methods it declares.
+     */
+    private class ClassFileContents(val strings: List<String>, val calls: List<Method>, val methods: List<Method>) {
+        companion object {
+            fun read(classFile: ByteArray): ClassFileContents {
+                val input = DataInputStream(ByteArrayInputStream(classFile))
+                check(input.readInt() == 0xCAFEBABE.toInt()) { "not a class file" }
+                input.readUnsignedShort() // minor version
+                input.readUnsignedShort() // major version
+                val count = input.readUnsignedShort()
+                val utf8 = arrayOfNulls<String>(count)
+                val classNames = IntArray(count) // Class -> name index
+                val nameAndTypes = arrayOfNulls<Pair<Int, Int>>(count) // NameAndType -> name, descriptor indexes
+                val refs = mutableListOf<Pair<Int, Int>>() // method refs -> class, name-and-type indexes
+                var index = 1
+                while (index < count) {
+                    when (val tag = input.readUnsignedByte()) {
+                        1 -> utf8[index] = input.readUTF()
+                        7 -> classNames[index] = input.readUnsignedShort()
+                        12 -> nameAndTypes[index] = input.readUnsignedShort() to input.readUnsignedShort()
+                        10, 11 -> refs += input.readUnsignedShort() to input.readUnsignedShort()
+                        8, 16, 19, 20 -> input.skipNBytes(2)
+                        15 -> input.skipNBytes(3)
+                        3, 4, 9, 17, 18 -> input.skipNBytes(4)
+                        5, 6 -> { input.skipNBytes(8); index++ }
+                        else -> error("unknown constant pool tag $tag at index $index")
+                    }
+                    index++
+                }
+                val calls = refs.map { (classIndex, nameAndTypeIndex) ->
+                    val (name, descriptor) = checkNotNull(nameAndTypes[nameAndTypeIndex])
+                    Method(utf8[classNames[classIndex]], utf8[name]!!, utf8[descriptor]!!)
+                }
+                input.skipNBytes(6) // access flags, this class, super class
+                input.skipNBytes(2L * input.readUnsignedShort()) // interfaces
+                readMembers(input, utf8) // fields
+                val methods = readMembers(input, utf8)
+                return ClassFileContents(utf8.filterNotNull(), calls, methods)
             }
-            return result
+
+            /** Reads a fields or methods table, returning each member's name and descriptor. */
+            private fun readMembers(input: DataInputStream, utf8: Array<String?>): List<Method> =
+                List(input.readUnsignedShort()) {
+                    input.readUnsignedShort() // access flags
+                    val member = Method(null, utf8[input.readUnsignedShort()]!!, utf8[input.readUnsignedShort()]!!)
+                    repeat(input.readUnsignedShort()) {
+                        input.readUnsignedShort() // attribute name
+                        input.skipNBytes(input.readInt().toLong() and 0xFFFFFFFFL)
+                    }
+                    member
+                }
         }
     }
 }
