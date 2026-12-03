@@ -3,6 +3,7 @@ package by.devlab.cvs.branches
 import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures.refreshed
+import by.devlab.cvs.branches.BranchFixtures.stillUpdating
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.CheckinProjectPanel
@@ -59,6 +60,20 @@ class MergeTrackingTest {
             assertEquals(tag(a, file, "BR_FIX_MERGING_TRUNK"), tag(a, file, "BR_FIX_MERGED_TRUNK"), "MERGED of $file")
         }
         assertNull(service().unfinished(a))
+    }
+
+    @Test
+    @DisplayName("Merged files tracked while the change list is still updating")
+    fun mergedFilesTrackedWhileTheChangeListIsStillUpdating() {
+        val (a, _) = roots("lag", listOf("BR_FIX"))
+        val bob = commit(a, "BR_FIX", ONE, "one\nfix\n")
+        commit(a, "BR_FIX", TWO, "two\nfix\n", bob)
+
+        val report = stillUpdating(project.get()) { merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a)) }
+
+        println(report?.text())
+        assertEquals(setOf(ONE, TWO), service().unfinished(a)?.files?.keys)
+        assertTrue(report!!.text().contains("The change list was still updating"), report.text())
     }
 
     @Test

@@ -23,15 +23,17 @@ interface BranchPrompts {
      * What to do about the uncommitted changes of the roots in [changes] (root name → number of changed files) before a
      * switch to [target] (design decision 8): carry them over, which CVS may merge with conflicts, shelve them for the
      * switch (shelve-and-switch decision 3), or cancel. [verb] (`Switch`, or `Update` for a date) words the question's
-     * title and its first button.
+     * title and its first button. With [incomplete] the change list was still updating, so [changes] may lack some
+     * (local-changes-check).
      */
-    fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): SwitchChoice
+    fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>, incomplete: Boolean = false): SwitchChoice
 
     /**
      * Whether to merge [source] although the roots in [changes] (root name → number of changed files) have uncommitted
-     * changes, which the merge mixes with its own; the roots are also updated (cvs-branch-merge decisions 6, 13).
+     * changes, which the merge mixes with its own; the roots are also updated (cvs-branch-merge decisions 6, 13). With
+     * [incomplete] the change list was still updating, so [changes] may lack some (local-changes-check).
      */
-    fun confirmMerge(project: Project, source: String, changes: Map<String, Int>): Boolean
+    fun confirmMerge(project: Project, source: String, changes: Map<String, Int>, incomplete: Boolean = false): Boolean
 
     /**
      * What to do with a switch to [branch], which covers only part of the roots in [coverage] (root name → its files
@@ -135,11 +137,24 @@ private class NewBranchDialog(project: Project, roots: List<String>) : DialogWra
 /** The dialogs of [BranchPrompts]. */
 private object DialogPrompts : BranchPrompts {
 
-    override fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): SwitchChoice = onUiThread {
-        val roots = changes.entries.joinToString("\n") { (root, count) -> "$root: $count changed ${if (count == 1) "file" else "files"}" }
+    /**
+     * The roots in [changes] with their counts, and with [incomplete] that the change list is still updating
+     * (local-changes-check); ends with an empty line.
+     */
+    private fun changesText(changes: Map<String, Int>, incomplete: Boolean): String = buildString {
+        if (changes.isNotEmpty()) {
+            val roots = changes.entries.joinToString("\n") { (root, count) -> "$root: $count changed ${if (count == 1) "file" else "files"}" }
+            append("These roots have uncommitted changes:\n$roots\n\n")
+        }
+        if (incomplete) {
+            append("The IDE's change list is still updating: there may be uncommitted changes it has not counted yet.\n\n")
+        }
+    }
+
+    override fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>, incomplete: Boolean): SwitchChoice = onUiThread {
         val answer = Messages.showDialog(
             project,
-            "These roots have uncommitted changes:\n$roots\n\nCVS carries them over to $target and may merge them with conflicts.",
+            "${changesText(changes, incomplete)}CVS carries uncommitted changes over to $target and may merge them with conflicts.",
             "$verb to $target",
             arrayOf(verb, "Shelve and $verb", Messages.getCancelButton()),
             // The first answer stays the default: Enter carries the changes over as before (shelve-and-switch decision 8).
@@ -153,11 +168,10 @@ private object DialogPrompts : BranchPrompts {
         }
     }
 
-    override fun confirmMerge(project: Project, source: String, changes: Map<String, Int>): Boolean = onUiThread {
-        val roots = changes.entries.joinToString("\n") { (root, count) -> "$root: $count changed ${if (count == 1) "file" else "files"}" }
+    override fun confirmMerge(project: Project, source: String, changes: Map<String, Int>, incomplete: Boolean): Boolean = onUiThread {
         Messages.showOkCancelDialog(
             project,
-            "These roots have uncommitted changes:\n$roots\n\nThe merge of $source mixes its changes with them, and the " +
+            "${changesText(changes, incomplete)}The merge of $source mixes its changes with uncommitted ones, and the " +
                 "roots are also updated to their latest revisions. Nothing is committed.",
             "Merge $source into Current",
             "Merge",

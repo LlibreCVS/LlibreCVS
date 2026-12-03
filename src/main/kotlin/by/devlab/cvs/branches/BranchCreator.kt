@@ -57,7 +57,7 @@ class BranchCreator(private val project: Project, private val prompts: BranchPro
                         ?: return null
                     partialSkipped = steps.filter { it.skip != null }.mapTo(HashSet()) { it.root }
                     val changes = switcher.uncommittedChanges(steps.filter { it.skip == null })
-                    choice = if (changes.isEmpty()) SwitchChoice.SWITCH else prompts.confirmSwitch(project, SwitchTarget.Branch(branch).verb, branch, changes)
+                    choice = if (!changes.ask) SwitchChoice.SWITCH else prompts.confirmSwitch(project, SwitchTarget.Branch(branch).verb, branch, changes.counts, changes.incomplete)
                     if (choice == SwitchChoice.CANCEL) return null
                 }
             }

@@ -4,6 +4,7 @@ import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.CvsTestSession.UpdateOptions
 import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures.refreshed
+import by.devlab.cvs.branches.BranchFixtures.stillUpdating
 import by.devlab.cvs.changeset.ChangesetMerger
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
@@ -261,6 +262,26 @@ class MergeBranchesTest {
         assertEquals(listOf(null, null, "one\n", "one\n"), stateWhenAsked, "no tag set and no file changed before the answer")
         assertEquals("one\nfix\n", text(a, ONE))
         assertEquals("one\nfix\n", text(b, ONE))
+    }
+
+    @Test
+    @DisplayName("Merge asks while the change list is still updating")
+    fun mergeAsksWhileTheChangeListIsStillUpdating() {
+        val (a, _) = roots("lag", listOf("BR_FIX"))
+        commit(a, "BR_FIX", ONE, "one\nfix\n")
+        prompts.confirmMerge = false
+
+        val report = stillUpdating(project.get()) {
+            TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+            merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
+        }
+
+        println(prompts.asked)
+        assertEquals(1, prompts.asked.size, "${prompts.asked}")
+        assertTrue(prompts.asked.single().endsWith(STILL_UPDATING), prompts.asked.single())
+        assertEquals(null, report)
+        assertEquals(null, session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGING_TRUNK"), "no tag set")
+        assertEquals("one\n", text(a, ONE))
     }
 
     // Review focus: nothing, not even the snapshot tag, happens before the answer.

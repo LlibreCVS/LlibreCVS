@@ -4,6 +4,7 @@ import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.CvsTestSession.UpdateOptions
 import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures.refreshed
+import by.devlab.cvs.branches.BranchFixtures.stillUpdating
 import com.intellij.cvsSupport2.CvsVcs2
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.notification.Notification
@@ -286,6 +287,26 @@ class BranchSwitchTest {
         assertSticky(b, "")
         assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
         assertEquals("two, alice's edit\n", TestData.text(a.resolve(TWO), Charsets.UTF_8))
+    }
+
+    @Test
+    @DisplayName("Switch asks while the change list is still updating")
+    fun switchAsksWhileTheChangeListIsStillUpdating() {
+        val (a, b) = roots("lag", branches = listOf("BR_RELEASE"))
+        prompts.confirmSwitch = SwitchChoice.CANCEL
+
+        val report = stillUpdating(project.get()) {
+            TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+            switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+        }
+
+        println(prompts.asked)
+        assertEquals(1, prompts.asked.size, "${prompts.asked}")
+        assertTrue(prompts.asked.single().endsWith(STILL_UPDATING), prompts.asked.single())
+        assertEquals(null, report)
+        assertSticky(a, "")
+        assertSticky(b, "")
+        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
     }
 
     @Test

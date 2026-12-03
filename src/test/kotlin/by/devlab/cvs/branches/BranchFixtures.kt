@@ -11,6 +11,8 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsDirectoryMapping
+import com.intellij.openapi.vcs.changes.ChangeListManager
+import com.intellij.openapi.vcs.changes.ChangeListManagerImpl
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.TestActionEvent
@@ -25,6 +27,7 @@ import java.nio.file.StandardOpenOption
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
+import kotlin.time.Duration.Companion.seconds
 
 /** Shared setup of the branch-indicator tests: fake working copies mapped to CVS in a test project. */
 object BranchFixtures {
@@ -48,6 +51,23 @@ object BranchFixtures {
     fun virtualFile(path: Path): VirtualFile =
         checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)) { "no VFS file for $path" }
             .also { it.refresh(false, it.isDirectory) }
+
+    /**
+     * Runs [action] while [project]'s change list cannot finish an update (it is frozen) and the local-changes check
+     * waits only one second for it: the change list is still updating when the check reads it.
+     */
+    fun <T> stillUpdating(project: Project, action: () -> T): T {
+        val manager = ChangeListManager.getInstance(project) as ChangeListManagerImpl
+        val wait = LocalChanges.wait
+        manager.freeze("test: the change list is still updating")
+        LocalChanges.wait = 1.seconds
+        try {
+            return action()
+        } finally {
+            LocalChanges.wait = wait
+            manager.unfreeze()
+        }
+    }
 
     /** The project's branch state service after a full refresh. */
     fun refreshed(project: Project): BranchStateService =

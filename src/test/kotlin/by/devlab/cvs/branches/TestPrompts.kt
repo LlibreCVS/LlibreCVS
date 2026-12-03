@@ -2,6 +2,9 @@ package by.devlab.cvs.branches
 
 import com.intellij.openapi.project.Project
 
+/** How [TestPrompts] marks a question asked while the change list was still updating. */
+const val STILL_UPDATING = "(change list still updating)"
+
 /** [BranchPrompts] for tests: records every question and answers it as told; [onAsk] runs when a question comes. */
 class TestPrompts(
     var confirmSwitch: SwitchChoice = SwitchChoice.SWITCH,
@@ -19,14 +22,14 @@ class TestPrompts(
 
     var onAsk: () -> Unit = {}
 
-    override fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>): SwitchChoice {
-        asked += "${verb.lowercase()} to $target: $changes"
+    override fun confirmSwitch(project: Project, verb: String, target: String, changes: Map<String, Int>, incomplete: Boolean): SwitchChoice {
+        asked += "${verb.lowercase()} to $target: $changes${if (incomplete) " $STILL_UPDATING" else ""}"
         onAsk()
         return confirmSwitch
     }
 
-    override fun confirmMerge(project: Project, source: String, changes: Map<String, Int>): Boolean {
-        asked += "merge $source: $changes"
+    override fun confirmMerge(project: Project, source: String, changes: Map<String, Int>, incomplete: Boolean): Boolean {
+        asked += "merge $source: $changes${if (incomplete) " $STILL_UPDATING" else ""}"
         onAsk()
         return confirmMerge
     }

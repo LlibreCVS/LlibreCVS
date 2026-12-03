@@ -15,6 +15,7 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.FilePath
+import com.intellij.openapi.vcs.update.FileGroup
 import com.intellij.openapi.vcs.update.UpdatedFiles
 import com.intellij.vcsUtil.VcsUtil
 import org.netbeans.lib.cvsclient.command.KeywordSubstitution
@@ -65,11 +66,15 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
     fun merge(source: SwitchTarget, roots: List<Path>): BranchReport? {
         val steps = plan(source, roots)
         // Uncommitted changes are confirmed before anything, even the snapshot tag, happens (decision 6).
-        val files = LocalChanges.files(project, steps.filter { it.skip == null }.map { it.root })
-        val changes = steps.filter { it.skip == null && files[it.root].orEmpty().isNotEmpty() }
-            .associate { it.name to files[it.root].orEmpty().size }
+        val active = steps.filter { it.skip == null }
+        val snapshot = LocalChanges.read(project, active.map { it.root })
+        val changes = active.filter { snapshot.files[it.root].orEmpty().isNotEmpty() }
+            .associate { it.name to snapshot.files[it.root].orEmpty().size }
+        // A change list still updating may not show every change: then the user is asked all the same (local-changes-check).
+        val incomplete = active.isNotEmpty() && !snapshot.complete
         // After a cancel during the preparation nothing is asked: the loop ends in the cancel report (decision 16).
-        if (changes.isNotEmpty() && !isCancelled() && !prompts.confirmMerge(project, source.text, changes)) return null
+        if ((changes.isNotEmpty() || incomplete) && !isCancelled() && !prompts.confirmMerge(project, source.text, changes, incomplete)) return null
+        val notes = ArrayList<String>()
         val merged = ArrayList<String>()
         var conflicts = Conflicts()
         val failed = ArrayList<Pair<String, String>>()
@@ -87,6 +92,7 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
                 val result = mergeRoot(step.root, source, step.target!!)
                 current = null
                 failed += result.inTheWay.map { file -> "${step.name}/$file" to ChangesetMerger.inTheWay(file.substringAfterLast('/')) }
+                if (result.incomplete) notes += "$STILL_UPDATING_NOTE ${step.name} may lack files."
                 if (result.error != null) {
                     failed += step.name to result.error
                     continue
@@ -105,7 +111,7 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
             (step.skip ?: BranchReport.CANCELLED.takeIf { wasCancelled && step !in reached })?.let { step.name to it }
         }
         val report = BranchReport(
-            "Merge ${source.text} into current", merged, skipped, conflicts.names, failed, switchedLabel = "Merged",
+            "Merge ${source.text} into current", merged, skipped, conflicts.names, failed, switchedLabel = "Merged", notes = notes,
             conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary, cancelled = cancelled,
         )
         CvsRunner.notify(project, report)
@@ -118,10 +124,16 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
     }
 
     /**
-     * What merging one root did: the CVS [error], or null, the files left with [conflicts], and the files (below the
-     * root) not merged because an unversioned local file is [inTheWay].
+     * What merging one root did: the CVS [error], or null, the files left with [conflicts], the files (below the root)
+     * not merged because an unversioned local file is [inTheWay], and whether the change list was still updating when
+     * the merged files were recorded ([incomplete], local-changes-check).
      */
-    private data class RootResult(val error: String?, val conflicts: Conflicts = Conflicts(), val inTheWay: List<String> = emptyList())
+    private data class RootResult(
+        val error: String?,
+        val conflicts: Conflicts = Conflicts(),
+        val inTheWay: List<String> = emptyList(),
+        val incomplete: Boolean = false,
+    )
 
     private fun mergeRoot(root: Path, source: SwitchTarget, target: String): RootResult {
         val src = sourceName(source)
@@ -137,13 +149,15 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
             // Without MERGED, `-j A -j B` would treat every file as added between A and B: one -j from the branch point.
             val from = if (tags[merged].orEmpty().isNotEmpty()) merged else null
             val record = UnfinishedMerge(src, target, emptyMap(), snapshot)
+            // Without the groups a binary (-kb) file reaches a null group in UpdatedFilesProcessor.
+            val updated = UpdatedFiles.create().also { CvsUpdatePolicy.fillGroups(it) }
             val update = try {
-                update(root, from, merging, snapshot.keys)
+                update(root, from, merging, snapshot.keys, updated)
             } catch (e: ProcessCanceledException) {
                 // A cancelled update may have merged part of the files: they are tracked like after a failed one
                 // (cancellable-branch-operations decision 7), then the cancel ends the merge.
                 try {
-                    recordChanged(root, record)
+                    recordChanged(root, record, updated)
                 } catch (x: Exception) {
                     // A failed record must not turn the cancel into the root's failure.
                     if (x is ControlFlowException) throw x
@@ -152,8 +166,8 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
                 throw e
             }
             // Also after a failed update, which may have merged part of the files: they are tracked all the same.
-            recordChanged(root, record)
-            return update
+            val complete = recordChanged(root, record, updated)
+            return update.copy(incomplete = !complete)
         } catch (e: Exception) {
             // A cancel or another control-flow exception ends the operation; it is not a root's failure.
             if (e is ControlFlowException) throw e
@@ -162,24 +176,27 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
     }
 
     /**
-     * Records [merge] as [root]'s unfinished merge with every file the change list shows as changed in the root now and
-     * its `CVS/Entries` revision (decision 13); nothing when no file changed.
+     * Records [merge] as [root]'s unfinished merge with every file the change list shows as changed in the root now, and
+     * every file [updated] reports as merged, merged with conflicts or created, which a change list still updating may
+     * not show yet (local-changes-check), each with its `CVS/Entries` revision (decision 13); nothing when no file
+     * changed. Returns whether the change list had taken in the root.
      */
-    private fun recordChanged(root: Path, merge: UnfinishedMerge) {
-        val changed = LocalChanges.files(project, listOf(root))[root].orEmpty()
+    private fun recordChanged(root: Path, merge: UnfinishedMerge, updated: UpdatedFiles): Boolean {
+        val snapshot = LocalChanges.read(project, listOf(root))
+        val reported = MERGED_GROUPS.flatMap { updated.getGroupById(it)?.files.orEmpty() }.mapNotNull(::absolute)
+        val changed = (snapshot.files[root].orEmpty() + reported).distinct()
         val files = changed.mapNotNull { file -> relative(root, file)?.let { it to entryRevision(file).orEmpty() } }.toMap()
         if (files.isNotEmpty()) MergeService.getInstance(project).record(root, merge.copy(files = files))
+        return snapshot.complete
     }
 
     /**
-     * `update -kk -j [from] -j to` of [root] (decisions 3, 16) through OpenCVS's update handler; reloads the root. The
-     * files of [snapshot] that an unversioned local file is in the way of are left out: javacvs would overwrite them,
-     * where cvs 1.11 refuses.
+     * `update -kk -j [from] -j to` of [root] (decisions 3, 16) through OpenCVS's update handler into [updated]; reloads
+     * the root. The files of [snapshot] that an unversioned local file is in the way of are left out: javacvs would
+     * overwrite them, where cvs 1.11 refuses.
      */
-    private fun update(root: Path, from: String?, to: String, snapshot: Set<String>): RootResult {
+    private fun update(root: Path, from: String?, to: String, snapshot: Set<String>, updated: UpdatedFiles): RootResult {
         val readOnly = CvsConfiguration.getInstance(project).MAKE_NEW_FILES_READONLY
-        // Without the groups a binary (-kb) file reaches a null group in UpdatedFilesProcessor.
-        val updated = UpdatedFiles.create().also { CvsUpdatePolicy.fillGroups(it) }
         val settings = MergeUpdateSettings(from ?: to, if (from == null) null else to, readOnly)
         val blocked = inTheWay(root, snapshot)
         val targets = targets(root, blocked.map { root.resolve(it).normalize() }.toSet(), snapshot)
@@ -262,6 +279,13 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
         return below.toString().replace('\\', '/')
     }
 
+    /** A path CVS reported, absolute and normalized, or null when it is no path. */
+    private fun absolute(file: String): Path? = try {
+        Path.of(file).toAbsolutePath().normalize()
+    } catch (_: InvalidPathException) {
+        null
+    }
+
     private fun relative(root: Path, file: Path): String? {
         val path = file.toAbsolutePath().normalize()
         val base = root.toAbsolutePath().normalize()
@@ -269,6 +293,14 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
     }
 
     companion object {
+        /** The update groups of the files a merge changed (local-changes-check). */
+        private val MERGED_GROUPS = listOf(
+            FileGroup.MERGED_ID, FileGroup.MERGED_WITH_CONFLICT_ID, CvsUpdatePolicy.BINARY_MERGED_ID, FileGroup.CREATED_ID,
+        )
+
+        /** The start of the report note of a root recorded while the change list was still updating (local-changes-check). */
+        const val STILL_UPDATING_NOTE = "The change list was still updating: the unfinished merge of"
+
         /** The report of a root a cancel interrupted after its update had started (cancellable-branch-operations decision 7). */
         const val PARTLY_MERGED = "may be partly merged; finish the merged files and Complete Merge, or roll them back and Forget Merge"
 

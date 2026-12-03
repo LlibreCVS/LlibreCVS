@@ -196,7 +196,7 @@ class BranchSwitcher internal constructor(
         val steps = if (target is SwitchTarget.Branch && !isCancelled()) confirmPartial(target.name, planned) ?: return null else planned
         // Uncommitted changes are confirmed before anything changes (design decision 8); without any, nothing is asked.
         val changes = uncommittedChanges(steps.filter { it.skip == null })
-        val choice = if (changes.isEmpty() || isCancelled()) SwitchChoice.SWITCH else prompts.confirmSwitch(project, target.verb, target.text, changes)
+        val choice = if (!changes.ask || isCancelled()) SwitchChoice.SWITCH else prompts.confirmSwitch(project, target.verb, target.text, changes.counts, changes.incomplete)
         if (choice == SwitchChoice.CANCEL) return null
         val switched = ArrayList<String>()
         val updated = ArrayList<Path>()
@@ -339,16 +339,22 @@ class BranchSwitcher internal constructor(
 
     /**
      * The number of changed files per root of [steps] (root name → count, roots without changes left out), from the
-     * IDE's change list after it took in the current disk state; no server is contacted (design decision 8).
+     * IDE's change list after it took in the current disk state; no server is contacted (design decision 8). Incomplete
+     * when the change list was still updating (local-changes-check).
      */
-    internal fun uncommittedChanges(steps: List<Step>): Map<String, Int> {
-        val files = LocalChanges.files(project, steps.map { it.root })
+    internal fun uncommittedChanges(steps: List<Step>): UncommittedChanges {
+        val snapshot = LocalChanges.read(project, steps.map { it.root })
         val counts = LinkedHashMap<String, Int>()
         for (step in steps) {
-            val count = files[step.root].orEmpty().size
+            val count = snapshot.files[step.root].orEmpty().size
             if (count > 0) counts[step.name] = count
         }
-        return counts
+        return UncommittedChanges(counts, incomplete = steps.isNotEmpty() && !snapshot.complete)
+    }
+
+    /** The changed files per root name, [incomplete] when the change list was still updating: then the user is asked. */
+    internal data class UncommittedChanges(val counts: Map<String, Int>, val incomplete: Boolean) {
+        val ask: Boolean get() = counts.isNotEmpty() || incomplete
     }
 
     /** [file] (a path CVS reported while updating [path]) as `<name>/<path below [path]>`. */
