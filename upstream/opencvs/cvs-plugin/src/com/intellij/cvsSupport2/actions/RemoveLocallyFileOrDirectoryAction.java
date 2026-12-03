@@ -26,7 +26,6 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.AbstractVcsHelper;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsShowConfirmationOption;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vcs.actions.VcsContextFactory;
 import com.intellij.openapi.vcs.changes.ChangesUtil;
 import com.intellij.util.ui.OptionsDialog;
@@ -116,7 +115,7 @@ public class RemoveLocallyFileOrDirectoryAction extends ActionOnSelectedElement 
   }
 
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return CvsBundle.message("operation.name.mark.as.deleted");
   }
 }

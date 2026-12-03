@@ -17,7 +17,6 @@ import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MessageType;
 import com.intellij.openapi.vcs.VcsException;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vcs.ui.VcsBalloonProblemNotifier;
 import com.intellij.util.Consumer;
 import org.jetbrains.annotations.NotNull;
@@ -42,7 +41,7 @@ public class BrowseCvsRepositoryAction extends AbstractAction implements DumbAwa
   }
 
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return getTitleText();
   }
 

@@ -11,7 +11,6 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.AbstractVcsHelper;
 import com.intellij.openapi.vcs.FileStatus;
 import com.intellij.openapi.vcs.FileStatusManager;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vfs.ReadonlyStatusHandler;
 import com.intellij.openapi.vfs.VirtualFile;
 import org.jetbrains.annotations.NotNull;
@@ -45,7 +44,7 @@ public class MergeAction extends AnAction {
   public void actionPerformed(@NotNull AnActionEvent e) {
     try {
 
-      final VcsContext context = CvsContextWrapper.createCachedInstance(e);
+      final CvsContext context = CvsContextWrapper.createCachedInstance(e);
       final VirtualFile[] files = context.getSelectedFiles();
       if (files.length == 0) return;
       final Project project = context.getProject();

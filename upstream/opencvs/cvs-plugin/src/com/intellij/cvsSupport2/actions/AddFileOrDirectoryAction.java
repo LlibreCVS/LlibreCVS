@@ -22,7 +22,6 @@ import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Ref;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.ui.OptionsDialog;
@@ -64,7 +63,7 @@ public class AddFileOrDirectoryAction extends ActionOnSelectedElement {
   }
 
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return myTitle;
   }
 

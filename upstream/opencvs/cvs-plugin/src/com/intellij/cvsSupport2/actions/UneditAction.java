@@ -23,7 +23,6 @@ import com.intellij.cvsSupport2.cvshandlers.CvsHandler;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vcs.FileStatus;
 import com.intellij.openapi.vcs.FileStatusManager;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vfs.VirtualFile;
 
 /**
@@ -59,7 +58,7 @@ public class UneditAction extends AbstractActionFromEditGroup {
   }
 
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return CvsBundle.message("operation.name.unedit");
   }
 

@@ -21,7 +21,6 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vcs.ui.Refreshable;
 import org.jetbrains.annotations.NotNull;
 
@@ -50,14 +49,15 @@ public abstract class AbstractAction extends AnAction implements DumbAware {
     return this;
   }
 
-  protected void beforeActionPerformed(VcsContext context) {}
+  // LibreCVS upstream-patch: the actions take the CVS context instead of the platform's VcsContext (scheduled for removal).
+  protected void beforeActionPerformed(CvsContext context) {}
 
   @Override
   public void actionPerformed(@NotNull AnActionEvent e) {
     actionPerformed(CvsContextWrapper.createCachedInstance(e));
   }
 
-  protected abstract String getTitle(VcsContext context);
+  protected abstract String getTitle(CvsContext context);
 
   protected abstract CvsHandler getCvsHandler(CvsContext context);
 
@@ -110,7 +110,7 @@ public abstract class AbstractAction extends AnAction implements DumbAware {
     }
   }
 
-  private void startAction(VcsContext context) {
+  private void startAction(CvsContext context) {
     if (!myStartLvcsAction) return;
 
     Project project = context.getProject();
@@ -125,7 +125,7 @@ public abstract class AbstractAction extends AnAction implements DumbAware {
     myLocalHistoryAction = LocalHistoryAction.NULL;
   }
 
-  protected void start(VcsContext context) {
+  protected void start(CvsContext context) {
     final Project project = context.getProject();
     if (project != null) {
       if (ApplicationManager.getApplication().isDispatchThread() && myAutoSave) {

@@ -18,7 +18,7 @@ package com.intellij.cvsSupport2.actions;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.config.CvsConfiguration;
 import com.intellij.cvsSupport2.cvsoperations.cvsWatch.ui.WatcherDialog;
-import com.intellij.openapi.vcs.actions.VcsContext;
+import com.intellij.cvsSupport2.actions.cvsContext.CvsContext;
 import org.netbeans.lib.cvsclient.command.Watch;
 import org.netbeans.lib.cvsclient.command.watch.WatchMode;
 
@@ -27,12 +27,12 @@ import org.netbeans.lib.cvsclient.command.watch.WatchMode;
  */
 public class WatchAddAction extends AbstractWatchAction{
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return CvsBundle.getAddWatchingOperationName();
   }
 
   @Override
-  protected WatcherDialog createDialog(CvsConfiguration configuration, VcsContext context) {
+  protected WatcherDialog createDialog(CvsConfiguration configuration, CvsContext context) {
     return new WatcherDialog(configuration.WATCHERS.get(configuration.ADD_WATCH_INDEX), CvsBundle.getAddWatchingOperationName());
   }
 

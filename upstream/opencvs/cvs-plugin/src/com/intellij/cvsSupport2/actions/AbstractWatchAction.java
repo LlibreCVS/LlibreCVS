@@ -21,7 +21,6 @@ import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler;
 import com.intellij.cvsSupport2.cvshandlers.CvsHandler;
 import com.intellij.cvsSupport2.cvsoperations.cvsWatch.WatchOperation;
 import com.intellij.cvsSupport2.cvsoperations.cvsWatch.ui.WatcherDialog;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vfs.VirtualFile;
 import org.netbeans.lib.cvsclient.command.Watch;
 import org.netbeans.lib.cvsclient.command.watch.WatchMode;
@@ -44,7 +43,7 @@ public abstract class AbstractWatchAction extends AbstractActionFromEditGroup {
     return new CommandCvsHandler(getTitle(context), watchOperation);
   }
 
-  protected abstract WatcherDialog createDialog(CvsConfiguration configuration, VcsContext context);
+  protected abstract WatcherDialog createDialog(CvsConfiguration configuration, CvsContext context);
 
   protected abstract WatchMode getWatchOperation();
 

@@ -24,7 +24,6 @@ import com.intellij.cvsSupport2.cvshandlers.CvsHandler;
 import com.intellij.cvsSupport2.cvsoperations.cvsTagOrBranch.ui.CreateTagDialog;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
-import com.intellij.openapi.vcs.actions.VcsContext;
 
 /**
  * author: lesya
@@ -40,7 +39,7 @@ public class BranchAction extends ActionOnSelectedElement{
   }
 
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return CvsBundle.message("operation.name.create.branch");
   }
 

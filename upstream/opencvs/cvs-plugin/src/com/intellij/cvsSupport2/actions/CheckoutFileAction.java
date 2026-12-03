@@ -30,7 +30,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsConfiguration;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vcs.ui.ReplaceFileConfirmationDialog;
 import com.intellij.util.ui.OptionsDialog;
 import org.jetbrains.annotations.NotNull;
@@ -55,7 +54,7 @@ public class CheckoutFileAction extends ActionOnSelectedElement {
   }
 
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return CvsBundle.getCheckoutOperationName();
   }
 
@@ -98,7 +97,7 @@ public class CheckoutFileAction extends ActionOnSelectedElement {
   }
 
   @Override
-  protected void beforeActionPerformed(VcsContext context) {
+  protected void beforeActionPerformed(CvsContext context) {
     super.beforeActionPerformed(context);
     myModifiedFiles =
       new ReplaceFileConfirmationDialog(context.getProject(), CvsBundle.getCheckoutOperationName()).collectModifiedFiles(context.getSelectedFiles());

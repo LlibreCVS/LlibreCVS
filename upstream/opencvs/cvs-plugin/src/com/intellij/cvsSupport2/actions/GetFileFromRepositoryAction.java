@@ -25,7 +25,6 @@ import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler;
 import com.intellij.cvsSupport2.cvshandlers.CvsHandler;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vcs.update.UpdatedFiles;
 
 public class GetFileFromRepositoryAction extends ActionOnSelectedElement{
@@ -38,7 +37,7 @@ public class GetFileFromRepositoryAction extends ActionOnSelectedElement{
   }
 
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return CvsBundle.message("action.name.get.file.from.repository");
   }
 

@@ -19,13 +19,12 @@ import com.intellij.cvsSupport2.actions.cvsContext.CvsContext;
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler;
 import com.intellij.cvsSupport2.cvshandlers.CvsHandler;
 import com.intellij.cvsSupport2.cvsoperations.cvsWatch.WatchOperation;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vfs.VirtualFile;
 import org.netbeans.lib.cvsclient.command.watch.WatchMode;
 
 public abstract class AbstractWatchOnOffAction extends AbstractActionFromEditGroup {
   @Override
-  protected abstract String getTitle(VcsContext context);
+  protected abstract String getTitle(CvsContext context);
 
   @Override
   protected CvsHandler getCvsHandler(CvsContext context) {

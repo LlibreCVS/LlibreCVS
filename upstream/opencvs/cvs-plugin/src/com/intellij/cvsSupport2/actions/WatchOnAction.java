@@ -16,7 +16,7 @@
 package com.intellij.cvsSupport2.actions;
 
 import com.intellij.CvsBundle;
-import com.intellij.openapi.vcs.actions.VcsContext;
+import com.intellij.cvsSupport2.actions.cvsContext.CvsContext;
 import org.netbeans.lib.cvsclient.command.watch.WatchMode;
 
 /**
@@ -24,7 +24,7 @@ import org.netbeans.lib.cvsclient.command.watch.WatchMode;
  */
 public class WatchOnAction extends AbstractWatchOnOffAction {
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return CvsBundle.message("operation.name.watching.on");
   }
 

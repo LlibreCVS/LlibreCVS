@@ -17,7 +17,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.ProjectLevelVcsManager;
 import com.intellij.openapi.vcs.VcsConfiguration;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.vcsUtil.VcsUtil;
@@ -36,7 +35,7 @@ public class ImportAction extends ActionOnSelectedElement {
   }
 
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return CvsBundle.message("operation.name.import");
   }
 
@@ -65,7 +64,7 @@ public class ImportAction extends ActionOnSelectedElement {
   private AbstractAction createCheckoutAction(final boolean makeNewFilesReadOnly) {
     return new AbstractAction(false) {
       @Override
-      protected String getTitle(VcsContext context) {
+      protected String getTitle(CvsContext context) {
         return CvsBundle.message("operation.name.check.out.project");
       }
 

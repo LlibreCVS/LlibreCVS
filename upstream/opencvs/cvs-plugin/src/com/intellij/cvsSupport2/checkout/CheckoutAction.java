@@ -18,7 +18,6 @@ import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.ProjectLevelVcsManager;
 import com.intellij.openapi.vcs.VcsConfiguration;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
@@ -41,7 +40,7 @@ public class CheckoutAction extends AbstractAction {
   }
 
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return CvsBundle.message("operation.name.check.out.project");
   }
 

@@ -24,7 +24,7 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
-import com.intellij.openapi.vcs.actions.VcsContext;
+import com.intellij.cvsSupport2.actions.cvsContext.CvsContext;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
 import org.jetbrains.annotations.NotNull;
@@ -50,7 +50,7 @@ public class UnmarkAddedAction extends AnAction{
 
   @Override
   public void actionPerformed(@NotNull AnActionEvent e) {
-    VcsContext context = CvsContextWrapper.createCachedInstance(e);
+    CvsContext context = CvsContextWrapper.createCachedInstance(e);
     final VirtualFile[] selectedFiles = context.getSelectedFiles();
     ProgressManager.getInstance().runProcessWithProgressSynchronously(() -> {
       ProgressIndicator progressIndicator = ProgressManager.getInstance().getProgressIndicator();

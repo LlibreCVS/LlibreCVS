@@ -27,7 +27,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.vcs.actions.VcsContext;
+import com.intellij.cvsSupport2.actions.cvsContext.CvsContext;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.wm.StatusBar;
 import org.jetbrains.annotations.NotNull;
@@ -55,7 +55,7 @@ public class MigrateCvsRootAction extends AnAction implements DumbAware {
 
   @Override
   public void actionPerformed(@NotNull AnActionEvent event) {
-    final VcsContext context = CvsContextWrapper.createInstance(event);
+    final CvsContext context = CvsContextWrapper.createInstance(event);
     final VirtualFile selectedFile = context.getSelectedFile();
     final Project project = context.getProject();
     final MigrateRootDialog dialog = new MigrateRootDialog(project, selectedFile);

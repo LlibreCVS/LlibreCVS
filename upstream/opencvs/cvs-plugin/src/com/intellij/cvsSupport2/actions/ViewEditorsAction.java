@@ -26,7 +26,6 @@ import com.intellij.cvsSupport2.ui.CvsTabbedWindow;
 import com.intellij.cvsSupport2.util.CvsVfsUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MessageType;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vcs.ui.VcsBalloonProblemNotifier;
 
 import java.util.List;
@@ -38,7 +37,7 @@ public class ViewEditorsAction extends AbstractActionFromEditGroup {
   private EditorsOperation myEditorsOperation;
 
   @Override
-  protected String getTitle(VcsContext context) {
+  protected String getTitle(CvsContext context) {
     return CvsBundle.getViewEditorsOperationName();
   }
 

@@ -25,7 +25,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.vcs.FileStatus;
-import com.intellij.openapi.vcs.actions.VcsContext;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.containers.ContainerUtil;
 import org.jetbrains.annotations.NotNull;
@@ -40,7 +39,7 @@ import java.util.ArrayList;
 
 public abstract class ActionOnSelectedElement extends AbstractAction {
 
-  protected static File[] getAllSelectedFiles(VcsContext context) {
+  protected static File[] getAllSelectedFiles(CvsContext context) {
     VirtualFile[] selectedFiles = context.getSelectedFiles();
     File[] selectedIOFiles = context.getSelectedIOFiles();
     ArrayList result = new ArrayList();
