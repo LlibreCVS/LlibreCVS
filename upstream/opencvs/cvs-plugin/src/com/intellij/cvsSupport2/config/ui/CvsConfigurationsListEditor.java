@@ -5,17 +5,19 @@ import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration;
 import com.intellij.cvsSupport2.config.CvsRootConfiguration;
 import com.intellij.cvsSupport2.ui.CvsRootChangeListener;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CustomShortcutSet;
 import com.intellij.openapi.actionSystem.DataProvider;
 import com.intellij.openapi.actionSystem.PlatformDataKeys;
+import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.InputException;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.ui.AnActionButton;
 import com.intellij.ui.AnActionButtonRunnable;
-import com.intellij.ui.DumbAwareActionButton;
 import com.intellij.ui.ToolbarDecorator;
 import com.intellij.ui.components.JBList;
 import com.intellij.util.PlatformIcons;
@@ -120,11 +122,18 @@ public class CvsConfigurationsListEditor extends DialogWrapper implements DataPr
   }
 
   private JComponent createListPanel() {
-    final AnActionButton duplicateButton =
-      new DumbAwareActionButton(CvsBundle.messagePointer("action.name.copy"), PlatformIcons.COPY_ICON) {
+    // LibreCVS upstream-patch: a plain DumbAwareAction added with addExtraAction(AnAction); DumbAwareActionButton and
+    // addExtraAction(AnActionButton) are scheduled for removal. Same icon, enablement and shortcut.
+    final AnAction duplicateButton =
+      new DumbAwareAction(CvsBundle.messagePointer("action.name.copy"), PlatformIcons.COPY_ICON) {
 
         @Override
-        public void updateButton(@NotNull AnActionEvent e) {
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+          return ActionUpdateThread.EDT;
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent e) {
           e.getPresentation().setEnabled(getSelectedConfiguration() != null);
         }
 
@@ -133,7 +142,7 @@ public class CvsConfigurationsListEditor extends DialogWrapper implements DataPr
           copySelectedConfiguration();
         }
       };
-    duplicateButton.setShortcut(new CustomShortcutSet(
+    duplicateButton.setShortcutSet(new CustomShortcutSet(
       KeyStroke.getKeyStroke(KeyEvent.VK_D, SystemInfo.isMac ? KeyEvent.META_MASK : KeyEvent.CTRL_MASK)));
     final ToolbarDecorator decorator = ToolbarDecorator.createDecorator(myList).setAddAction(new AnActionButtonRunnable() {
       @Override
