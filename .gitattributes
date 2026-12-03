@@ -1,4 +1,5 @@
-# Keep the Gradle wrapper scripts runnable on every platform.
+# Text files are stored and checked out with LF; the Windows scripts keep CRLF.
+* text=auto eol=lf
 gradlew text eol=lf
 *.sh text eol=lf
 *.bat text eol=crlf
