@@ -20,6 +20,7 @@ import com.intellij.openapi.progress.PerformInBackgroundOption;
 import by.devlab.cvs.checkout.CheckoutCompletion;
 import by.devlab.cvs.checkout.CheckoutProblems;
 import by.devlab.cvs.checkout.CheckoutPrompts;
+import by.devlab.cvs.checkout.CvsCloneComponent;
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration;
 import com.intellij.cvsSupport2.cvsBrowser.CvsElement;
 import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutor;
@@ -29,10 +30,14 @@ import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler;
 import com.intellij.cvsSupport2.cvshandlers.CvsHandler;
 import com.intellij.cvsSupport2.ui.experts.checkout.CheckoutWizard;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.CheckoutProvider;
 import com.intellij.openapi.vcs.VcsConfiguration;
+import com.intellij.openapi.vcs.ui.VcsCloneComponent;
+import com.intellij.openapi.vcs.ui.cloneDialog.VcsCloneDialogComponentStateListener;
 import com.intellij.openapi.vfs.VirtualFileManager;
+import kotlin.Unit;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
@@ -40,8 +45,20 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class CvsCheckoutProvider implements CheckoutProvider {
+  // LibreCVS upstream-patch: the CVS page of "Get from Version Control" instead of the IDE's placeholder, whose Clone
+  // calls doCheckout, which IntelliJ IDEA 2026.x schedules for removal.
   @Override
-  public void doCheckout(@NotNull final Project project, final Listener listener) {
+  public @NotNull VcsCloneComponent buildVcsCloneComponent(@NotNull Project project,
+                                                           @NotNull ModalityState modalityState,
+                                                           @NotNull VcsCloneDialogComponentStateListener dialogStateListener) {
+    return new CvsCloneComponent(listener -> {
+      checkout(project, listener);
+      return Unit.INSTANCE;
+    });
+  }
+
+  // LibreCVS upstream-patch: the body of the former doCheckout override, started by Clone of CvsCloneComponent.
+  public void checkout(@NotNull final Project project, final Listener listener) {
 
     final CheckoutWizard checkoutWizard = new CheckoutWizard(project);
     if (!checkoutWizard.showAndGet()) {
