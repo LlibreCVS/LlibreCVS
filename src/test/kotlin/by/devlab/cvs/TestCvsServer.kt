@@ -80,6 +80,7 @@ class TestCvsServer : AutoCloseable, BeforeAllCallback, AfterAllCallback {
     private lateinit var work: Path
     private lateinit var repository: Path
     private lateinit var temp: Path
+    private lateinit var program: Path
     private lateinit var listener: ServerSocket
     private val connections = CopyOnWriteArrayList<Socket>()
     private val processes = CopyOnWriteArrayList<ProcessHandle>()
@@ -137,6 +138,7 @@ class TestCvsServer : AutoCloseable, BeforeAllCallback, AfterAllCallback {
     fun start() {
         val cvs = CvsLocator.locate()
         CvsLocator.requireCvs111(cvs)
+        program = cvs
         work =Files.createTempDirectory(Files.createDirectories(WORK_ROOT), "server-")
         repository = work.resolve("repository")
         temp = Files.createTempDirectory(TEMP_ROOT, "cvs-test-tmp-")
@@ -223,13 +225,33 @@ class TestCvsServer : AutoCloseable, BeforeAllCallback, AfterAllCallback {
         }, "cvs-test-server-$port-$name").apply { isDaemon = true }.start()
     }
 
+    /** Adds [process] to the processes this server stops on [close], as if the server had started it. */
+    internal fun track(process: ProcessHandle) {
+        processes.add(process)
+    }
+
     /**
      * Every process this server started, with every descendant seen so far: descendants are collected on each
      * call, so a child that has exited, or whose parent has exited, stays on the list.
+     *
+     * Only a process that is still alive is asked for its descendants, and its answer is kept only if it is still the
+     * same live process afterwards. The JDK finds descendants by PID: asked for an exited process whose PID Windows
+     * has given to another process, it returns that process's children, and for an unused PID every process whose
+     * recorded parent PID is that number. A handle's `isAlive` also compares the start time, so a reused PID reads as
+     * not alive; a process alive before and after the snapshot held its PID throughout.
      */
     fun startedProcesses(): List<ProcessHandle> {
-        processes.toList().forEach { process -> descendantsOf(process).forEach { descendants.addIfAbsent(it) } }
+        (processes + descendants).distinct().filter { it.isAlive }.forEach { process ->
+            val found = descendantsOf(process)
+            if (process.isAlive) found.forEach { descendants.addIfAbsent(it) }
+        }
         return (processes + descendants).distinct()
+    }
+
+    /** Whether [process] runs this server's `cvs` program: [close] destroys nothing else. */
+    private fun runsCvs(process: ProcessHandle): Boolean {
+        val command = process.info().command().orElse(null) ?: return false
+        return runCatching { Files.isSameFile(Path.of(command), program) }.getOrDefault(false)
     }
 
     /**
@@ -250,7 +272,8 @@ class TestCvsServer : AutoCloseable, BeforeAllCallback, AfterAllCallback {
 
     /**
      * Stops the listener, then the connections, waits for the processes and destroys whatever still runs, with the
-     * descendants collected again after the wait (a child forked while the connections closed is caught too).
+     * descendants collected again after the wait (a child forked while the connections closed is caught too). Only
+     * processes running the server's `cvs` program are destroyed, never a Gradle, shell or IDE process.
      */
     override fun close() {
         if (!::listener.isInitialized) return
@@ -258,7 +281,7 @@ class TestCvsServer : AutoCloseable, BeforeAllCallback, AfterAllCallback {
         startedProcesses()
         connections.forEach { runCatching { it.close() } }
         startedProcesses().forEach { process -> runCatching { process.onExit().get(5, TimeUnit.SECONDS) } }
-        val remaining = startedProcesses().filter { it.isAlive }
+        val remaining = startedProcesses().filter { it.isAlive && runsCvs(it) }
         remaining.forEach { it.destroyForcibly() }
         remaining.forEach { process -> runCatching { process.onExit().get(5, TimeUnit.SECONDS) } }
         runCatching { temp.toFile().deleteRecursively() }

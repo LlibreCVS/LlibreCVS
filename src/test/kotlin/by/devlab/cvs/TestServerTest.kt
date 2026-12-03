@@ -104,6 +104,50 @@ class TestServerTest {
         }
     }
 
+    // Windows reuses PIDs: a process the server started exits and its PID goes to an unrelated process. The JDK finds
+    // descendants by PID alone, so asking the exited process's handle returns the unrelated process's children.
+    @Test
+    @DisplayName("Unrelated processes survive the test server")
+    fun unrelatedProcessesSurviveTheTestServer() {
+        val unrelated = ProcessBuilder("cmd", "/c", "ping", "-n", "120", "127.0.0.1")
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        val parent = unrelated.toHandle()
+        try {
+            val child = waitForChild(parent)
+            // Stands for an exited server process whose PID is now the unrelated process's: it is not alive (its
+            // start time no longer matches) and, like the JDK's own handle, finds descendants by that PID.
+            val reused = object : ProcessHandle by parent {
+                override fun isAlive() = false
+            }
+            val server = TestCvsServer()
+            server.start()
+            val started = try {
+                server.track(reused)
+                server.startedProcesses().map { it.pid() }
+            } finally {
+                server.close()
+            }
+
+            assertFalse(child.pid() in started, "the unrelated child ${child.pid()} is among $started")
+            assertTrue(parent.isAlive, "the unrelated process was destroyed")
+            assertTrue(child.isAlive, "the unrelated child was destroyed")
+        } finally {
+            parent.descendants().forEach { it.destroyForcibly() }
+            parent.destroyForcibly()
+        }
+    }
+
+    private fun waitForChild(parent: ProcessHandle): ProcessHandle {
+        val deadline = System.nanoTime() + 30_000_000_000
+        while (System.nanoTime() < deadline) {
+            parent.children().filter { it.info().command().orElse("").endsWith("PING.EXE", ignoreCase = true) }
+                .findFirst().orElse(null)?.let { return it }
+            Thread.sleep(100)
+        }
+        error("ping did not start under ${parent.pid()}")
+    }
+
     @Test
     @DisplayName("Two connections are served at once")
     fun twoConnectionsAreServedAtOnce() {
