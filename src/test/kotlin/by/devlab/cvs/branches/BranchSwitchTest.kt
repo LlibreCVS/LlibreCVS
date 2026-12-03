@@ -772,6 +772,49 @@ class BranchSwitchTest {
         assertTrue(report.failed.isEmpty(), "${report.failed}")
     }
 
+    // Review focus: a cancel OpenCVS notices only after the small module's command still reports the root as cancelled.
+    @Test
+    @DisplayName("Switch cancelled during a root")
+    fun switchCancelledDuringARoot() {
+        val (a, b) = cancelledDuringA("cancel-during")
+
+        println(cancelledReport.text())
+        assertCancelledInA(a, b)
+    }
+
+    // Review focus: the interrupted root is reloaded from disk, and the re-run finishes it.
+    @Test
+    @DisplayName("Switch run again after a cancel")
+    fun switchRunAgainAfterACancel() {
+        val (a, b) = cancelledDuringA("cancel-again")
+
+        val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+
+        println(report?.text())
+        assertSticky(a, "BR_RELEASE")
+        assertSticky(b, "BR_RELEASE")
+    }
+
+    private lateinit var cancelledReport: BranchReport
+
+    /** Roots `<prefix>-a` and `<prefix>-b` after a switch to `BR_RELEASE` cancelled on `<prefix>-a`'s first file. */
+    private fun cancelledDuringA(prefix: String): Pair<Path, Path> {
+        val (a, b) = roots(prefix, branches = listOf("BR_RELEASE"))
+        val (report, _) = notified {
+            runCancellable(CancellingIndicator.onFileOf(a)) { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
+        }
+        cancelledReport = report!!
+        return a to b
+    }
+
+    private fun assertCancelledInA(a: Path, b: Path) {
+        assertSticky(b, "")
+        assertEquals(listOf(a.fileName.toString() to "may be partly switched; run the switch again"), cancelledReport.cancelled)
+        assertEquals(listOf(b.fileName.toString() to "cancelled"), cancelledReport.skipped)
+        assertEquals(emptyList<String>(), cancelledReport.switched)
+        assertTrue(cancelledReport.failed.isEmpty(), "${cancelledReport.failed}")
+    }
+
     @Test
     @DisplayName("Delete Branch cannot be cancelled")
     fun deleteBranchCannotBeCancelled() {
