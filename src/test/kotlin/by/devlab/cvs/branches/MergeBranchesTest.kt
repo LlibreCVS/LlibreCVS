@@ -294,6 +294,81 @@ class MergeBranchesTest {
         assertFalse(lines.any { it.startsWith("<<<<<<<") }, "$lines")
     }
 
+    // Review focus: a cancel before the first root moves no snapshot tag and records no merge.
+    @Test
+    @DisplayName("Merge cancelled before any root")
+    fun mergeCancelledBeforeAnyRoot() {
+        val (a, b) = roots("cancel-before", listOf("BR_FIX"))
+        commit(a, "BR_FIX", ONE, "one\nfix\n")
+        commit(b, "BR_FIX", ONE, "one\nfix\n")
+        val before = contents(a) to contents(b)
+
+        val (report, _) = BranchFixtures.notified(project.get()) {
+            runCancellable(CancellingIndicator.atOnce()) { merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a, b)) }
+        }
+
+        println(report?.text())
+        assertEquals(before, contents(a) to contents(b))
+        for (root in listOf(a, b)) {
+            assertNull(MergeService.getInstance(project.get()).unfinished(root), "unfinished merge of $root")
+            assertNull(session.tagOf("${module(root)}/$ONE", "BR_FIX_MERGING_TRUNK"), "snapshot tag of $root")
+            assertNull(session.tagOf("${module(root)}/$ONE", "BR_FIX_MERGED_TRUNK"), "merge point of $root")
+        }
+        assertEquals(listOf(module(a) to "cancelled", module(b) to "cancelled"), report!!.skipped)
+        assertEquals(emptyList<String>(), report.switched)
+    }
+
+    // Review focus: the changed files are recorded under the cancelled indicator.
+    @Test
+    @DisplayName("Merge cancelled during a root")
+    fun mergeCancelledDuringARoot() {
+        val (a, b) = mergeCancelledInA("cancel-during")
+
+        println(cancelledReport.text())
+        val merge = checkNotNull(MergeService.getInstance(project.get()).unfinished(a)) { "no unfinished merge recorded" }
+        assertEquals("BR_FIX", merge.source)
+        assertTrue(merge.files.isNotEmpty(), "${merge.files}")
+        assertEquals(bBefore, contents(b))
+        assertNull(MergeService.getInstance(project.get()).unfinished(b))
+        assertNull(session.tagOf("${module(b)}/$ONE", "BR_FIX_MERGING_TRUNK"), "no snapshot tag in the root not reached")
+        assertNull(session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGED_TRUNK"), "the merge point stays")
+        assertEquals(
+            listOf(module(a) to "may be partly merged; finish the merged files and Complete Merge, or roll them back and Forget Merge"),
+            cancelledReport.cancelled,
+        )
+        assertEquals(listOf(module(b) to "cancelled"), cancelledReport.skipped)
+        assertEquals(emptyList<String>(), cancelledReport.switched)
+        assertTrue(cancelledReport.failed.isEmpty(), "${cancelledReport.failed}")
+    }
+
+    @Test
+    @DisplayName("Cancelled merge root is not merged again")
+    fun cancelledMergeRootIsNotMergedAgain() {
+        val (a, b) = mergeCancelledInA("cancel-again")
+
+        val report = merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a, b))
+
+        println(report?.text())
+        assertEquals(listOf(module(a) to "$UNFINISHED_MERGE BR_FIX"), report!!.skipped)
+        assertEquals(listOf(module(b)), report.switched)
+    }
+
+    private lateinit var cancelledReport: BranchReport
+    private var bBefore = emptyMap<String, String>()
+
+    /** Roots `<prefix>-a` and `<prefix>-b` after a merge of `BR_FIX` cancelled on `<prefix>-a`'s first file. */
+    private fun mergeCancelledInA(prefix: String): Pair<Path, Path> {
+        val (a, b) = roots(prefix, listOf("BR_FIX"))
+        commit(a, "BR_FIX", ONE, "one\nfix\n")
+        commit(b, "BR_FIX", ONE, "one\nfix\n")
+        bBefore = contents(b)
+        val (report, _) = BranchFixtures.notified(project.get()) {
+            runCancellable(CancellingIndicator.onFileOf(a)) { merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a, b)) }
+        }
+        cancelledReport = report!!
+        return a to b
+    }
+
     private fun merger() = BranchMerger(project.get(), prompts)
 
     private fun module(root: Path): String = root.fileName.toString()
