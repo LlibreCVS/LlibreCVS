@@ -1,10 +1,12 @@
 package by.devlab.cvs.branches
 
+import com.intellij.cvsSupport2.CvsVcs2
 import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutor
 import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutorCallback
 import com.intellij.cvsSupport2.cvshandlers.CvsHandler
 import com.intellij.cvsSupport2.cvsoperations.cvsMessages.CvsMessagesAdapter
 import com.intellij.cvsSupport2.cvsoperations.cvsMessages.MessageEvent
+import com.intellij.notification.Notification
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -14,6 +16,9 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.openapi.vcs.AbstractVcsHelper
+import com.intellij.openapi.vcs.FileStatus
+import com.intellij.openapi.vcs.FileStatusManager
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
@@ -86,11 +91,38 @@ internal object CvsRunner {
             .createNotification(report.title, StringUtil.escapeXmlEntities(report.text()).replace("\n", "<br>"), type)
         for (action in report.actions) {
             when (action) {
-                is ReportAction.ResolveConflicts -> notification.addAction(NotificationAction.create("Resolve Conflicts…") { _, _ -> })
-                is ReportAction.BackToTrunk -> notification.addAction(NotificationAction.create("Back to Trunk") { _, _ -> })
-                ReportAction.ShowMerge -> notification.addAction(NotificationAction.create("Show Merge") { _, _ -> })
+                is ReportAction.ResolveConflicts -> notification.addAction(
+                    NotificationAction.create("Resolve Conflicts…") { _, shown -> resolveConflicts(project, action, shown) },
+                )
+                // Expires its report, so that the same report cannot start it twice (notification-actions decision 8).
+                is ReportAction.BackToTrunk -> notification.addAction(
+                    NotificationAction.createSimpleExpiring("Back to Trunk") {
+                        BranchSwitcher(project).start(SwitchTarget.Trunk, action.roots)
+                    },
+                )
+                ReportAction.ShowMerge -> notification.addAction(NotificationAction.create("Show Merge") { _, _ -> showPopup(project) })
             }
         }
         notification.notify(project)
+    }
+
+    /**
+     * Opens the merge dialog with the CVS merge provider for the files of [action] that still have conflicts: a text
+     * conflict while the IDE shows the file as merged with conflicts, a binary one while the file exists (notification-
+     * actions decisions 7, 12). With none left it closes [notification] and opens nothing.
+     */
+    private fun resolveConflicts(project: Project, action: ReportAction.ResolveConflicts, notification: Notification) {
+        val statuses = FileStatusManager.getInstance(project)
+        val binary = action.binary.toSet()
+        val files = action.files.mapNotNull { path ->
+            LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)
+                ?.takeIf { it.isValid && (path in binary || statuses.getStatus(it) == FileStatus.MERGED_WITH_CONFLICTS) }
+        }
+        if (files.isEmpty()) {
+            notification.expire()
+            return
+        }
+        val provider = CvsVcs2.getInstance(project).mergeProvider ?: return
+        AbstractVcsHelper.getInstance(project).showMergeDialog(files, provider)
     }
 }
