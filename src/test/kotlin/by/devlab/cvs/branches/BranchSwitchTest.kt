@@ -142,7 +142,7 @@ class BranchSwitchTest {
     }
 
     @Test
-    @DisplayName("Report of a switch; Switch report offers Resolve Conflicts")
+    @DisplayName("Report of a switch; Switch report offers Resolve Conflicts; No Show Merge without an unfinished merge")
     fun reportOfASwitch() {
         val (a, b) = roots("report", branches = listOf("BR_RELEASE"))
         val module = a.fileName.toString()
@@ -169,6 +169,8 @@ class BranchSwitchTest {
         assertEquals(listOf(conflicting), report.conflictFiles)
         assertTrue(ReportAction.ResolveConflicts(listOf(conflicting)) in report.actions, "${report.actions}")
         assertTrue("Resolve Conflicts…" in notification.actions.map { it.templateText }, "${notification.actions}")
+        // The "already on" skip is no unfinished merge.
+        assertTrue(ReportAction.ShowMerge !in report.actions, "${report.actions}")
     }
 
     @Test

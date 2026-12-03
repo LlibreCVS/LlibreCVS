@@ -9,6 +9,7 @@ import by.devlab.cvs.branches.BranchKind
 import by.devlab.cvs.branches.BranchState
 import by.devlab.cvs.branches.BranchSwitcher
 import by.devlab.cvs.branches.MergeService
+import by.devlab.cvs.branches.ReportAction
 import by.devlab.cvs.branches.SwitchChoice
 import by.devlab.cvs.branches.SwitchTarget
 import by.devlab.cvs.branches.TestPrompts
@@ -257,22 +258,28 @@ class UpdateToChangesetTest {
 
     // Design decision 17: a folder is checked by its root's unfinished merge.
     @Test
-    @DisplayName("Folder of a root with an unfinished merge is skipped")
+    @DisplayName("Folder of a root with an unfinished merge is skipped; Failed update offers no Back to Trunk")
     fun folderOfARootWithAnUnfinishedMergeIsSkipped() {
         val root = root("merge-folder")
         edit(root, TWO, "two, changeset\n", "the changeset")
         Thread.sleep(PAUSE)
         edit(root, TWO, "two, later\n", "a later edit")
         recordMerge(root)
+        val cutoff = cutoff(root, "the changeset")
 
-        val report = switcher().switch(SwitchTarget.Date(cutoff(root, "the changeset")), listOf(root.resolve("dir")))
+        val (report, notification) = BranchFixtures.notified(project.get()) {
+            switcher().switch(SwitchTarget.Date(cutoff), listOf(root.resolve("dir")))
+        }
 
         assertEquals(listOf("${root.fileName}/dir" to "unfinished merge of BR_FIX"), report!!.skipped)
         assertEquals("two, later\n", text(root, TWO))
+        // Nothing was updated: no way back is offered, only the merge that blocked the update.
+        assertEquals(listOf<ReportAction>(ReportAction.ShowMerge), report.actions)
+        assertEquals(listOf("Show Merge"), notification.actions.map { it.templateText })
     }
 
     @Test
-    @DisplayName("One notification reports the update")
+    @DisplayName("One notification reports the update; Update report offers Back to Trunk")
     fun oneNotificationReportsTheUpdate() {
         val a = root("report-a")
         val b = root("report-b")
@@ -287,6 +294,8 @@ class UpdateToChangesetTest {
         assertEquals(listOf(a.fileName.toString(), b.fileName.toString()), report!!.switched)
         assertEquals("Update to ${cutoff.localText}", notification.title)
         assertTrue(notification.content.contains("Updated: ${a.fileName}, ${b.fileName}"), notification.content)
+        assertEquals(listOf<ReportAction>(ReportAction.BackToTrunk(listOf(a, b))), report.actions)
+        assertEquals(listOf("Back to Trunk"), notification.actions.map { it.templateText })
     }
 
     // Review focus, design decision 12: a root that turned out to be on a tag at run time is skipped, not updated.
