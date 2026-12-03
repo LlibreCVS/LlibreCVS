@@ -27,8 +27,9 @@ public class CvsWizard extends AbstractWizard<WizardStep> {
     super(title, project);
   }
 
+  // LibreCVS upstream-patch: getHelpId; AbstractWizard.getHelpID() is scheduled for removal. Same topic.
   @Override
-  protected String getHelpID() {
+  protected String getHelpId() {
     return null;
   }
 

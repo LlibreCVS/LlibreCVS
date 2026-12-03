@@ -107,8 +107,9 @@ public class CheckoutWizard extends CvsWizard {
     }
   }
 
+  // LibreCVS upstream-patch: getHelpId; AbstractWizard.getHelpID() is scheduled for removal. Same topic.
   @Override
-  protected String getHelpID() {
+  protected String getHelpId() {
     return "cvs.checkOutPrj";
   }
 }

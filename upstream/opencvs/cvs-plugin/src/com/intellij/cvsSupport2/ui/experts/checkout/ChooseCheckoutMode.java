@@ -58,10 +58,15 @@ public class ChooseCheckoutMode extends WizardStep {
 
   public ChooseCheckoutMode(Project project, CheckoutWizard wizard) {
     super("###", wizard);
-    myCheckoutModeList.setCellRenderer(SimpleListCellRenderer.create((label, value, index) -> {
-      label.setText(value.getResult().getAbsolutePath());
-      label.setIcon(PlatformIcons.FOLDER_ICON);
-    }));
+    // LibreCVS upstream-patch: a SimpleListCellRenderer subclass; SimpleListCellRenderer.create is scheduled for removal.
+    myCheckoutModeList.setCellRenderer(new SimpleListCellRenderer<CheckoutStrategy>() {
+      @Override
+      public void customize(@NotNull JList<? extends CheckoutStrategy> list, CheckoutStrategy value, int index, boolean selected,
+                            boolean hasFocus) {
+        setText(value.getResult().getAbsolutePath());
+        setIcon(PlatformIcons.FOLDER_ICON);
+      }
+    });
     myCheckoutModeList.getSelectionModel().addListSelectionListener(new ListSelectionListener() {
       @Override
       public void valueChanged(ListSelectionEvent e) {

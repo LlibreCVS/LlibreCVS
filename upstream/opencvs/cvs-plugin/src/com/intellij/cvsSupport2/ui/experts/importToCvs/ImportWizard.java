@@ -86,8 +86,9 @@ public class ImportWizard extends CvsWizard {
                              mySelectImportLocationStep.getIgnoreFileFilter());
   }
 
+  // LibreCVS upstream-patch: getHelpId; AbstractWizard.getHelpID() is scheduled for removal. Same topic.
   @Override
-  protected String getHelpID() {
+  protected String getHelpId() {
     return "cvs.import";
   }
 }
