@@ -20,6 +20,8 @@ import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.FileTime
+import java.util.function.Consumer
 import kotlin.io.path.createDirectories
 
 /**
@@ -265,7 +267,7 @@ class WorkingCopyRootTest {
 
         assertEquals(listOf(normalized(top)), roots)
         for (file in listOf("Entries", "Entries.Log", "Repository", "Root")) {
-            val count = reads[normalized(top.resolve("CVS/$file"))] ?: 0
+            val count = reads[adminFile(top, file)] ?: 0
             assertTrue(count <= 1, "CVS/$file of the top directory read $count times")
         }
     }
@@ -281,9 +283,79 @@ class WorkingCopyRootTest {
 
         assertEquals(listOf(normalized(top)), roots)
         for (file in listOf("Entries", "Entries.Log", "Repository", "Root")) {
-            val count = reads[normalized(a.resolve("CVS/$file"))] ?: 0
+            val count = reads[adminFile(a, file)] ?: 0
             assertTrue(count <= 1, "CVS/$file of a read $count times")
         }
+    }
+
+    @Test
+    @DisplayName("Sibling root checks read the parent once")
+    fun siblingRootChecksReadTheParentOnce() {
+        val top = topWorkingCopy()
+        val children = (0 until 20).map { trackedSubdirectory(top, "dir$it") }
+
+        val reads = countingReads { children.forEach { assertFalse(isRoot(it), "$it") } }
+
+        for (file in listOf("Entries", "Entries.Log", "Repository", "Root")) {
+            val count = reads[adminFile(top, file)] ?: 0
+            assertTrue(count <= 1, "CVS/$file of the top directory read $count times")
+        }
+    }
+
+    @Test
+    @DisplayName("Changed parent entries are read again")
+    fun changedParentEntriesAreReadAgain() {
+        val top = topWorkingCopy()
+        val src = trackedSubdirectory(top, "src")
+        trackedSubdirectory(top, "lib")
+        assertFalse(isRoot(src))
+
+        Files.writeString(top.resolve("CVS/Entries"), "D/lib////\n")
+
+        assertTrue(isRoot(src))
+    }
+
+    @Test
+    @DisplayName("Same-size rewrite of parent entries is noticed")
+    fun sameSizeRewriteOfParentEntriesIsNoticed() {
+        val top = topWorkingCopy()
+        val src = trackedSubdirectory(top, "src")
+        val entries = top.resolve("CVS/Entries")
+        assertFalse(isRoot(src))
+        val before = Files.getLastModifiedTime(entries)
+
+        Files.writeString(entries, "D/xyz////\n")
+        Files.setLastModifiedTime(entries, FileTime.fromMillis(before.toMillis() + 2_000))
+
+        assertTrue(isRoot(src))
+    }
+
+    // Review focus: CVS/Entries.Log absent at one root check and present at the next.
+    @Test
+    @DisplayName("Entries.Log created between two root checks is read")
+    fun entriesLogCreatedBetweenTwoRootChecksIsRead() {
+        val top = topWorkingCopy()
+        val src = trackedSubdirectory(top, "src")
+        assertFalse(isRoot(src))
+
+        FakeWorkingCopy.logEntry(top, "R D/src////")
+
+        assertTrue(isRoot(src))
+    }
+
+    // Review focus: the CVS encoding setting changed between two root checks.
+    @Test
+    @DisplayName("Root check under another encoding setting reads the parent again")
+    fun rootCheckUnderAnotherEncodingSettingReadsTheParentAgain() {
+        val top = topWorkingCopy()
+        val src = trackedSubdirectory(top, "src")
+
+        val reads = countingReads {
+            assertFalse(isRoot(src))
+            withCvsEncoding("KOI8-R") { assertFalse(isRoot(src)) }
+        }
+
+        assertEquals(2, reads[adminFile(top, "Entries")])
     }
 
     // Review focus: a child that is also a walk container does not make the walk drop its parent's admin data early,
@@ -301,7 +373,7 @@ class WorkingCopyRootTest {
 
         assertEquals(listOf(normalized(top), normalized(first)), roots)
         for (file in listOf("Entries", "Entries.Log", "Repository", "Root")) {
-            val count = reads[normalized(top.resolve("CVS/$file"))] ?: 0
+            val count = reads[adminFile(top, file)] ?: 0
             assertTrue(count <= 1, "CVS/$file of the top directory read $count times")
         }
     }
@@ -349,17 +421,35 @@ class WorkingCopyRootTest {
 
     private fun normalized(path: Path): Path = path.toAbsolutePath().normalize()
 
+    /**
+     * The admin file [name] of [dir] as one key for every spelling of its path (the walk keeps the temporary
+     * directory's short name, the VFS gives the long one).
+     */
+    private fun adminFile(dir: Path, name: String): Path = dir.toRealPath().resolve("CVS").resolve(name)
+
     /** Walks [containers] as the plugin's root discovery does; returns the roots and the read count of each admin file. */
     private fun walkCountingReads(containers: List<Path>): Pair<List<Path>, Map<Path, Int>> {
+        var roots: List<Path> = emptyList()
+        val reads = countingReads {
+            roots = FindAllRootsHelper.findVersionedPathsUnder(containers, object : FindAllRootsHelper.ScanProgress {
+                override fun checkCanceled() {}
+                override fun onDirectory(directory: Path, scannedDirectories: Int, rootsFound: Int) {}
+            }).roots
+        }
+        return roots to reads
+    }
+
+    /** Runs [block]; returns the read count of each admin file it read. */
+    private fun countingReads(block: () -> Unit): Map<Path, Int> {
         val reads = HashMap<Path, Int>()
         val disposable = Disposer.newDisposable()
         try {
-            FindAllRootsHelper.setAdminReadListenerForTests({ file -> reads.merge(normalized(file), 1, Int::plus) }, disposable)
-            val result = FindAllRootsHelper.findVersionedPathsUnder(containers, object : FindAllRootsHelper.ScanProgress {
-                override fun checkCanceled() {}
-                override fun onDirectory(directory: Path, scannedDirectories: Int, rootsFound: Int) {}
-            })
-            return result.roots to reads
+            val listener = Consumer<Path> { file ->
+                synchronized(reads) { reads.merge(adminFile(file.parent.parent, file.fileName.toString()), 1, Int::plus) }
+            }
+            FindAllRootsHelper.setAdminReadListenerForTests(listener, disposable)
+            block()
+            return reads
         } finally {
             Disposer.dispose(disposable)
         }
@@ -378,10 +468,12 @@ class WorkingCopyRootTest {
 
     /** Asks the CVS root checker registered with the platform whether [dir] is a working-copy root. */
     private fun isRoot(dir: Path): Boolean {
-        val checker = VcsRootChecker.EXTENSION_POINT_NAME.extensionList.single { it.supportedVcs.name == "CVS" }
         val file = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(dir)) { "no VFS file for $dir" }
-        return checker.isRoot(file)
+        return cvsRootChecker().isRoot(file)
     }
+
+    private fun cvsRootChecker(): VcsRootChecker =
+        VcsRootChecker.EXTENSION_POINT_NAME.extensionList.single { it.supportedVcs.name == "CVS" }
 
     /** Runs [block] with the plugin's CVS encoding setting set to [encoding], then restores the setting. */
     private fun withCvsEncoding(encoding: String, block: () -> Unit) {
