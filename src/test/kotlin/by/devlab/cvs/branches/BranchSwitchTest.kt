@@ -180,10 +180,11 @@ class BranchSwitchTest {
         val (_, notification) = notified { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
         val dialogs = recordMergeDialogs()
         val conflicting = BranchFixtures.virtualFile(a.resolve(ONE))
-        changeListsTaken(a)
         val provider = checkNotNull(CvsVcs2.getInstance(project.get()).mergeProvider)
 
+        // Clicked at once, before the change list took in the switch: the conflict is still found.
         BranchFixtures.click(notification, "Resolve Conflicts…")
+        awaitUntil { dialogs.isNotEmpty() || notification.isExpired }
 
         assertEquals(listOf(listOf(conflicting) to provider), dialogs)
         assertFalse(notification.isExpired, "the report stays while conflicts may remain")
@@ -192,22 +193,24 @@ class BranchSwitchTest {
         dialogs.clear()
         TestData.edit(a.resolve(ONE), "one, resolved\n".toByteArray())
         provider.conflictResolvedForFile(BranchFixtures.virtualFile(a.resolve(ONE)))
-        changeListsTaken(a)
 
         BranchFixtures.click(notification, "Resolve Conflicts…")
+        awaitUntil { dialogs.isNotEmpty() || notification.isExpired }
 
         assertEquals(emptyList<Any>(), dialogs)
         assertTrue(notification.isExpired, "the report closes when no conflict is left")
 
-        // A report whose conflicting file is deleted meanwhile drops it quietly.
-        val gone = a.resolve(TWO)
+        // A report whose conflicting file is deleted meanwhile drops it quietly. A binary conflict is kept while its
+        // file exists, so here only the deletion drops it.
+        val gone = a.resolve(TWO).toAbsolutePath().normalize()
         val (_, other) = notified {
             CvsRunner.notify(project.get(), BranchReport("Switch to BR_RELEASE", listOf(a.fileName.toString()), emptyList(),
-                listOf("${a.fileName}/$TWO"), emptyList(), conflictFiles = listOf(gone.toAbsolutePath().normalize())))
+                listOf("${a.fileName}/$TWO"), emptyList(), conflictFiles = listOf(gone), binaryConflictFiles = listOf(gone)))
         }
         Files.delete(gone)
 
         BranchFixtures.click(other, "Resolve Conflicts…")
+        awaitUntil { dialogs.isNotEmpty() || other.isExpired }
 
         assertEquals(emptyList<Any>(), dialogs)
         assertTrue(other.isExpired)
@@ -748,6 +751,12 @@ class BranchSwitchTest {
         assertSticky(b, "BR_RELEASE")
         assertTrue(operations.tryStart(), "a new operation can start")
         operations.finish()
+    }
+
+    /** Waits up to a minute until [condition] holds: the click acts once the change list is up to date. */
+    private fun awaitUntil(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+        while (!condition() && System.nanoTime() < deadline) Thread.sleep(50)
     }
 
     private fun awaitIdle(operations: BranchOperations) {
