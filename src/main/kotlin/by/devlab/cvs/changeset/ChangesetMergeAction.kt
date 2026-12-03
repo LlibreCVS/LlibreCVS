@@ -4,7 +4,6 @@ import by.devlab.cvs.branches.BranchOperations
 import by.devlab.cvs.branches.BranchPrompts
 import by.devlab.cvs.branches.BranchStateService
 import by.devlab.cvs.changeset.ChangesetJoins.Direction
-import by.devlab.cvs.tagging.PutOnTagAction
 import by.devlab.cvs.update.UpdateToChangesetAction
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import com.intellij.notification.NotificationGroupManager
@@ -16,7 +15,8 @@ import com.intellij.openapi.vcs.VcsDataKeys
 
 /**
  * "Merge This Changeset into Current" or "Undo This Changeset" in the Repository view (single-changeset-merge design
- * decision 12): merges or undoes one trunk changeset in every project root on its repository, in the background.
+ * decision 12, branch-changeset-merge design decision 5): merges or undoes one changeset, from the trunk or a branch,
+ * in every project root on its repository, in the background.
  */
 abstract class ChangesetMergeAction(
     private val direction: Direction,
@@ -25,7 +25,7 @@ abstract class ChangesetMergeAction(
 
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
-    /** Shown for a CVS changeset selection; enabled for one trunk changeset while no branch operation runs. */
+    /** Shown for a CVS changeset selection; enabled for one changeset while no branch operation runs. */
     override fun update(e: AnActionEvent) {
         val project = e.project
         val lists = e.getData(VcsDataKeys.CHANGE_LISTS)
@@ -52,10 +52,10 @@ abstract class ChangesetMergeAction(
         ChangesetMerger(project, prompts).start(changeset, direction, roots)
     }
 
-    /** The one selected CVS changeset, if every file revision of it is on the trunk (as for Update to This Changeset). */
+    /** The one selected CVS changeset with at least one file revision, whatever its branch. */
     private fun selected(e: AnActionEvent): CvsChangeList? {
         val changeset = e.getData(VcsDataKeys.CHANGE_LISTS)?.singleOrNull() as? CvsChangeList ?: return null
-        return changeset.takeIf { it.fileRevisions.isNotEmpty() && it.fileRevisions.all { revision -> PutOnTagAction.isTrunk(revision.number()) } }
+        return changeset.takeIf { it.fileRevisions.isNotEmpty() }
     }
 }
 
