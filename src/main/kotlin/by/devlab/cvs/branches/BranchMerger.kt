@@ -5,12 +5,10 @@ import by.devlab.cvs.branches.MergeService.UnfinishedMerge
 import com.intellij.cvsSupport2.actions.update.UpdateSettings
 import com.intellij.cvsSupport2.config.CvsConfiguration
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
-import com.intellij.cvsSupport2.cvshandlers.CvsUpdatePolicy
 import com.intellij.cvsSupport2.cvsoperations.dateOrRevision.RevisionOrDate
 import com.intellij.cvsSupport2.updateinfo.UpdatedFilesProcessor
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vcs.update.FileGroup
 import com.intellij.openapi.vcs.update.UpdatedFiles
 import com.intellij.vcsUtil.VcsUtil
 import org.netbeans.lib.cvsclient.command.KeywordSubstitution
@@ -65,7 +63,7 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
             .associate { it.name to files[it.root].orEmpty().size }
         if (changes.isNotEmpty() && !prompts.confirmMerge(project, source.text, changes)) return null
         val merged = ArrayList<String>()
-        val conflicts = ArrayList<String>()
+        var conflicts = Conflicts()
         val failed = ArrayList<Pair<String, String>>()
         for (step in steps.filter { it.skip == null }) {
             val result = mergeRoot(step.root, source, step.target!!)
@@ -78,7 +76,7 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
         }
         val report = BranchReport(
             "Merge ${source.text} into current", merged, steps.mapNotNull { step -> step.skip?.let { step.name to it } },
-            conflicts, failed, switchedLabel = "Merged",
+            conflicts.names, failed, switchedLabel = "Merged", conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary,
         )
         CvsRunner.notify(project, report)
         return report
@@ -89,8 +87,8 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
         BranchOperations.getInstance(project).queue("Merging ${source.text}") { merge(source, roots) }
     }
 
-    /** What merging one root did: the CVS [error], or null, and the files left with [conflicts] (`<root>/<path>`). */
-    private data class RootResult(val error: String?, val conflicts: List<String> = emptyList())
+    /** What merging one root did: the CVS [error], or null, and the files left with [conflicts]. */
+    private data class RootResult(val error: String?, val conflicts: Conflicts = Conflicts())
 
     private fun mergeRoot(root: Path, source: SwitchTarget, target: String): RootResult {
         val src = sourceName(source)
@@ -135,11 +133,7 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
         handler.addCvsListener(UpdatedFilesProcessor(updated))
         val error = CvsRunner.run(project, handler)
         CvsRunner.refresh(project, root)
-        val conflicts = listOf(FileGroup.MERGED_WITH_CONFLICT_ID, CvsUpdatePolicy.BINARY_MERGED_ID)
-            .flatMap { updated.getGroupById(it)?.files.orEmpty() }
-            .sorted()
-            .map { file -> "${BranchSwitcher.rootName(root)}/${relativeReported(root, file)}" }
-        return RootResult(error, conflicts)
+        return RootResult(error, Conflicts.of(updated) { file -> "${BranchSwitcher.rootName(root)}/${relativeReported(root, file)}" })
     }
 
     /** [file] (a path CVS reported) below [root], `/`-separated. */

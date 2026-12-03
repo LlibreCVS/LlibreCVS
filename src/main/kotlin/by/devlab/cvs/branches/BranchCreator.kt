@@ -67,7 +67,7 @@ class BranchCreator(private val project: Project, private val prompts: BranchPro
         val given = ArrayList<String>()
         val switchedExisting = ArrayList<String>()
         val skipped = ArrayList<Pair<String, String>>()
-        val conflicts = ArrayList<String>()
+        var conflicts = Conflicts()
         val failed = ArrayList<Pair<String, String>>()
         val run = {
             for (root in roots) {
@@ -143,7 +143,10 @@ class BranchCreator(private val project: Project, private val prompts: BranchPro
             else -> "Created"
         }
         val existingNote = if (switchedExisting.isEmpty()) emptyList() else listOf("Switched to the existing branch: ${switchedExisting.joinToString(", ")}")
-        return BranchReport("New branch $branch", given, skipped, conflicts, failed, switchedLabel = label, notes = existingNote + shelfNotes)
+        return BranchReport(
+            "New branch $branch", given, skipped, conflicts.names, failed, switchedLabel = label, notes = existingNote + shelfNotes,
+            conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary,
+        )
     }
 
     /**

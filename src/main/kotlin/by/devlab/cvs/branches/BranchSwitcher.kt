@@ -19,6 +19,33 @@ import org.netbeans.lib.cvsclient.command.KeywordSubstitution
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
+/**
+ * The files an update left with conflicts (notification-actions decisions 6, 12): their report [names]
+ * (`<root>/<path>`), their absolute [files] and the [binary] ones of them, which CVS merged as binary files.
+ */
+internal data class Conflicts(
+    val names: List<String> = emptyList(),
+    val files: List<Path> = emptyList(),
+    val binary: List<Path> = emptyList(),
+) {
+    operator fun plus(other: Conflicts) = Conflicts(names + other.names, files + other.files, binary + other.binary)
+
+    companion object {
+        /** The text and binary conflicts of [updated], sorted by the path CVS reported, each named by [name]. */
+        fun of(updated: UpdatedFiles, name: (String) -> String): Conflicts {
+            val binary = updated.getGroupById(CvsUpdatePolicy.BINARY_MERGED_ID)?.files.orEmpty().toSet()
+            val reported = (updated.getGroupById(FileGroup.MERGED_WITH_CONFLICT_ID)?.files.orEmpty() + binary).sorted()
+            return Conflicts(reported.map(name), reported.mapNotNull(::absolute), reported.filter { it in binary }.mapNotNull(::absolute))
+        }
+
+        private fun absolute(file: String): Path? = try {
+            Path.of(file).toAbsolutePath().normalize()
+        } catch (_: InvalidPathException) {
+            null
+        }
+    }
+}
+
 /** Where a switch takes the roots: a branch, the trunk, or the trunk as of a changeset's cut-off. */
 sealed interface SwitchTarget {
     val text: String
@@ -44,9 +71,17 @@ sealed interface SwitchTarget {
     }
 }
 
+/** A next step a report offers in its notification (notification-actions decision 6). */
+sealed interface ReportAction {
+    /** Opens the merge dialog for the [files] that still have conflicts; [binary] ones are kept while they exist. */
+    data class ResolveConflicts(val files: List<Path>, val binary: List<Path> = emptyList()) : ReportAction
+}
+
 /**
  * What an action over the roots did, for its one notification (design decision 9): the roots switched (or given the
  * branch), the roots skipped with the reason, the files left with conflicts and the roots that failed with the error.
+ * [conflictFiles] are the conflicting files as absolute paths, [binaryConflictFiles] those of them CVS merged as binary
+ * files (notification-actions decisions 6, 12).
  */
 data class BranchReport(
     val title: String,
@@ -56,7 +91,15 @@ data class BranchReport(
     val failed: List<Pair<String, String>>,
     val switchedLabel: String = "Switched",
     val notes: List<String> = emptyList(),
+    val conflictFiles: List<Path> = emptyList(),
+    val binaryConflictFiles: List<Path> = emptyList(),
 ) {
+    /** The next steps the notification offers, in this order (notification-actions decision 6). */
+    val actions: List<ReportAction>
+        get() = buildList {
+            if (conflictFiles.isNotEmpty()) add(ReportAction.ResolveConflicts(conflictFiles, binaryConflictFiles))
+        }
+
     /** One line per kind: `Switched: a, b`, `Skipped: b: already on X`, `Conflicts: a/f`, `Failed: a: error`. */
     fun text(): String = buildList {
         if (switched.isNotEmpty()) add("$switchedLabel: ${switched.joinToString(", ")}")
@@ -130,7 +173,7 @@ class BranchSwitcher internal constructor(
         val choice = if (changes.isEmpty()) SwitchChoice.SWITCH else prompts.confirmSwitch(project, target.verb, target.text, changes)
         if (choice == SwitchChoice.CANCEL) return null
         val switched = ArrayList<String>()
-        val conflicts = ArrayList<String>()
+        var conflicts = Conflicts()
         val failed = ArrayList<Pair<String, String>>()
         val active = steps.filter { it.skip == null }
         val updates = {
@@ -160,13 +203,16 @@ class BranchSwitcher internal constructor(
         }
         val label = if (target is SwitchTarget.Date) "Updated" else "Switched"
         val skipped = steps.mapNotNull { step -> step.skip?.let { step.name to it } }
-        val report = BranchReport(title, switched, skipped, conflicts, failed, switchedLabel = label, notes = notes)
+        val report = BranchReport(
+            title, switched, skipped, conflicts.names, failed, switchedLabel = label, notes = notes,
+            conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary,
+        )
         CvsRunner.notify(project, report)
         return report
     }
 
-    /** What updating one root did: the CVS [error], or null, and the files left with [conflicts] (`<root>/<path>`). */
-    internal data class UpdateResult(val error: String?, val conflicts: List<String>)
+    /** What updating one root did: the CVS [error], or null, and the files left with [conflicts]. */
+    internal data class UpdateResult(val error: String?, val conflicts: Conflicts)
 
     /**
      * Updates the working copy [root] (a root, or a folder of one for a date) to [target] with OpenCVS's update handler
@@ -193,11 +239,7 @@ class BranchSwitcher internal constructor(
             e.message ?: e.toString()
         }
         CvsRunner.refresh(project, root)
-        val conflicts = listOf(FileGroup.MERGED_WITH_CONFLICT_ID, CvsUpdatePolicy.BINARY_MERGED_ID)
-            .flatMap { updated.getGroupById(it)?.files.orEmpty() }
-            .sorted()
-            .map { relative(root, name, it) }
-        return UpdateResult(error, conflicts)
+        return UpdateResult(error, Conflicts.of(updated) { relative(root, name, it) })
     }
 
     /**

@@ -5,6 +5,7 @@ import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutorCallback
 import com.intellij.cvsSupport2.cvshandlers.CvsHandler
 import com.intellij.cvsSupport2.cvsoperations.cvsMessages.CvsMessagesAdapter
 import com.intellij.cvsSupport2.cvsoperations.cvsMessages.MessageEvent
+import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ModalityState
@@ -78,8 +79,13 @@ internal object CvsRunner {
             report.conflicts.isNotEmpty() -> NotificationType.WARNING
             else -> NotificationType.INFORMATION
         }
-        NotificationGroupManager.getInstance().getNotificationGroup("LibreCVS")
+        val notification = NotificationGroupManager.getInstance().getNotificationGroup("LibreCVS")
             .createNotification(report.title, StringUtil.escapeXmlEntities(report.text()).replace("\n", "<br>"), type)
-            .notify(project)
+        for (action in report.actions) {
+            when (action) {
+                is ReportAction.ResolveConflicts -> notification.addAction(NotificationAction.create("Resolve Conflicts…") { _, _ -> })
+            }
+        }
+        notification.notify(project)
     }
 }
