@@ -36,14 +36,18 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import static com.intellij.util.containers.ContainerUtil.map;
@@ -282,15 +286,83 @@ public class FindAllRootsHelper {
   }
 
   // LibreCVS upstream-patch: whether `directory`, a working-copy directory, is a tracked subdirectory of its parent
-  // (CvsAdminSnapshot.tracks); false when the parent is not a working-copy directory.
+  // (CvsAdminSnapshot.tracks); false when the parent is not a working-copy directory. The parent's admin data comes
+  // from the parent cache below while its admin files are unchanged; the child's Root and Repository are read each time.
   static boolean isTrackedChild(Path directory) throws IOException {
     Path parent = directory.getParent();
     if (parent == null) return false;
     CvsAdminSnapshot.AdminCharsets charsets = CvsAdminSnapshot.AdminCharsets.current();
-    CvsAdminSnapshot parentSnapshot = CvsAdminSnapshot.read(parent, charsets);
+    CvsAdminSnapshot parentSnapshot = parentSnapshot(normalize(parent), charsets);
     if (parentSnapshot == null) return false;
     CvsAdminSnapshot snapshot = CvsAdminSnapshot.read(directory, charsets);
     return snapshot != null && parentSnapshot.tracks(directory, snapshot);
+  }
+
+  private static final int PARENT_CACHE_SIZE = 256;
+
+  /**
+   * LibreCVS upstream-patch: the admin data of the parents that root checks read lately, by parent path (at most
+   * 256, least recently used dropped). An entry is used only while the size and modification time of the parent's
+   * Entries (or Entries~), Entries.Log, Root and Repository, and the candidate encodings, equal those it was read with.
+   */
+  private static final Map<Path, CachedParent> ourParents = Collections.synchronizedMap(
+    new LinkedHashMap<>(16, 0.75f, true) {
+      @Override
+      protected boolean removeEldestEntry(Map.Entry<Path, CachedParent> eldest) {
+        return size() > PARENT_CACHE_SIZE;
+      }
+    });
+
+  private static final class CachedParent {
+    final List<Object> stamp;
+    final CvsAdminSnapshot snapshot;
+
+    CachedParent(@NotNull List<Object> stamp, @NotNull CvsAdminSnapshot snapshot) {
+      this.stamp = stamp;
+      this.snapshot = snapshot;
+    }
+  }
+
+  // The admin data of `parent` for root checks, read again when its admin files changed; null if it is not a
+  // working-copy directory.
+  private static @Nullable CvsAdminSnapshot parentSnapshot(@NotNull Path parent,
+                                                           @NotNull CvsAdminSnapshot.AdminCharsets charsets)
+    throws IOException {
+    // The attributes are taken before the files are read, so a change in between makes the next check read again.
+    List<Object> stamp = adminStamp(parent);
+    CachedParent cached = ourParents.get(parent);
+    if (cached != null && cached.stamp.equals(stamp) && cached.snapshot.getCharsets().equals(charsets)) {
+      return cached.snapshot;
+    }
+    CvsAdminSnapshot snapshot = CvsAdminSnapshot.read(parent, charsets);
+    if (snapshot == null) {
+      ourParents.remove(parent);
+      return null;
+    }
+    snapshot = snapshot.membershipOnly();
+    ourParents.put(parent, new CachedParent(stamp, snapshot));
+    return snapshot;
+  }
+
+  // The name, size and modification time of each admin file of `directory` that a root check reads ("absent" for a
+  // missing one).
+  private static @NotNull List<Object> adminStamp(@NotNull Path directory) {
+    Path admin = directory.resolve(CvsUtil.CVS);
+    Path entries = entriesFile(directory);
+    List<Object> stamp = new ArrayList<>();
+    for (Path file : List.of(entries != null ? entries : admin.resolve(CvsUtil.ENTRIES), admin.resolve("Entries.Log"),
+                             admin.resolve(CvsUtil.CVS_ROOT_FILE), admin.resolve("Repository"))) {
+      stamp.add(file.getFileName().toString());
+      try {
+        BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        stamp.add(attributes.size());
+        stamp.add(attributes.lastModifiedTime());
+      }
+      catch (IOException | SecurityException e) {
+        stamp.add("absent");
+      }
+    }
+    return stamp;
   }
 
   // LibreCVS upstream-patch: whether the file system finds `directory` under its path in upper and in lower case,
