@@ -17,6 +17,8 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -148,8 +150,58 @@ class BranchStateRefreshTest {
         assertEquals(listOf("module-a"), service.roots().map { it.name })
     }
 
+    @Test
+    @DisplayName("One changed directory is read again")
+    fun oneChangedDirectoryIsReadAgain() {
+        val root = workingCopy(temp.get(), "wc")
+        val a = subdirectory(root, "a")
+        subdirectory(root, "b")
+        mapToCvs(project.get(), root)
+        val service = refreshed(project.get())
+        assertEquals("trunk", checkNotNull(service.indicator(null)).text)
+        val scanned = Collections.synchronizedList(ArrayList<Path>())
+        service.onScanDirectory = { scanned.add(it) }
+        try {
+            FakeWorkingCopy.fileEntry(a, "a.txt", "TBR_RELEASE")
+            virtualFile(root).refresh(false, true)
+            service.awaitRefresh()
+
+            assertEquals("trunk *", checkNotNull(service.indicator(null)).text)
+            assertEquals(listOf(a.toRealPath()), scanned.map { it.toRealPath() })
+        } finally {
+            service.onScanDirectory = {}
+        }
+    }
+
+    @Test
+    @DisplayName("Refresh corrects a stale count")
+    fun refreshCorrectsAStaleCount() {
+        val root = workingCopy(temp.get(), "wc")
+        subdirectory(root, "a")
+        val b = subdirectory(root, "b")
+        mapToCvs(project.get(), root)
+        val service = refreshed(project.get())
+        assertEquals("trunk", checkNotNull(service.indicator(null)).text)
+
+        // Changed on disk only: the IDE does not see it.
+        FakeWorkingCopy.fileEntry(b, "b.txt", "TBR_RELEASE")
+        service.refresh()
+        service.awaitRefresh()
+
+        assertEquals("trunk *", checkNotNull(service.indicator(null)).text)
+    }
+
+    /** A subdirectory [name] of the working copy [parent] that [parent] tracks. */
+    private fun subdirectory(parent: Path, name: String): Path {
+        val repositoryPath = Files.readString(parent.resolve("CVS/Repository")).trim()
+        return FakeWorkingCopy.track(
+            parent,
+            FakeWorkingCopy.write(Files.createDirectories(parent.resolve(name)), BranchFixtures.REPOSITORY, "$repositoryPath/$name"),
+        )
+    }
+
     /** Makes the directory [name] under [parent], already loaded in the VFS, a working copy the VFS reports. */
-    private fun becomeWorkingCopy(parent: java.nio.file.Path, name: String) {
+    private fun becomeWorkingCopy(parent: Path, name: String) {
         val dir = Files.createDirectories(parent.resolve(name))
         virtualFile(dir).children
         workingCopy(parent, name)
