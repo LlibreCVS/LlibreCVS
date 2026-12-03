@@ -5,6 +5,7 @@ import by.devlab.vcs.FakeWorkingCopy
 import com.intellij.cvsSupport2.CvsVcs2
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration
 import com.intellij.notification.Notification
+import com.intellij.notification.NotificationAction
 import com.intellij.notification.Notifications
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
@@ -12,6 +13,8 @@ import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsDirectoryMapping
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.testFramework.TestActionEvent
+import com.intellij.testFramework.runInEdtAndWait
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.netbeans.lib.cvsclient.connection.PServerPasswordScrambler
 import java.net.InetAddress
@@ -66,6 +69,12 @@ object BranchFixtures {
         val scrambled = PServerPasswordScrambler.getInstance().scramble(TestCvsServer.PASSWORD)
         val passwordFile = Path.of(CvsApplicationLevelConfiguration.getInstance().PATH_TO_PASSWORD_FILE)
         Files.writeString(passwordFile, "$cvsRoot $scrambled\n", StandardOpenOption.APPEND)
+    }
+
+    /** Chooses the action [text] of [notification] on the UI thread, as a click on its link does. */
+    fun click(notification: Notification, text: String) {
+        val action = notification.actions.single { it.templateText == text } as NotificationAction
+        runInEdtAndWait { action.actionPerformed(TestActionEvent.createTestEvent(), notification) }
     }
 
     /** Runs [action] and returns its result with the one LibreCVS notification it shows in [project]. */

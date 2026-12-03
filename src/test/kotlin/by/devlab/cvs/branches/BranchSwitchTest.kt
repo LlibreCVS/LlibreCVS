@@ -4,16 +4,24 @@ import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.CvsTestSession.UpdateOptions
 import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures.refreshed
+import com.intellij.cvsSupport2.CvsVcs2
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.notification.Notification
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.registry.Registry
+import com.intellij.openapi.vcs.AbstractVcsHelper
+import com.intellij.openapi.vcs.impl.AbstractVcsHelperImpl
+import com.intellij.openapi.vcs.merge.MergeDialogCustomizer
+import com.intellij.openapi.vcs.merge.MergeProvider
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vcs.changes.ChangeListManagerImpl
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.changes.shelf.ShelveChangesManager
+import com.intellij.testFramework.replaceService
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.testFramework.junit5.fixture.projectFixture
@@ -144,16 +152,8 @@ class BranchSwitchTest {
     @Test
     @DisplayName("Report of a switch; Switch report offers Resolve Conflicts; No Show Merge without an unfinished merge")
     fun reportOfASwitch() {
-        val (a, b) = roots("report", branches = listOf("BR_RELEASE"))
+        val (a, b) = conflictingRoots("report")
         val module = a.fileName.toString()
-        // bob changes the line on the branch, alice has her own uncommitted edit of it: the switch merges with a conflict.
-        val bob = session.checkout("bob", module, session.newDirectory("$module-bob"), tag = "BR_RELEASE")
-        session.mapToCvs(project.get(), bob)
-        TestData.edit(bob.resolve(ONE), "one on the branch\n".toByteArray())
-        session.commit(project.get(), listOf(bob.resolve(ONE)), "bob changes one on the branch")
-        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
-        session.updateWith(project.get(), b, UpdateOptions(branch = "BR_RELEASE"))
-        refreshed(project.get())
 
         val (report, notification) = notified { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
 
@@ -171,6 +171,67 @@ class BranchSwitchTest {
         assertTrue("Resolve Conflicts…" in notification.actions.map { it.templateText }, "${notification.actions}")
         // The "already on" skip is no unfinished merge.
         assertTrue(ReportAction.ShowMerge !in report.actions, "${report.actions}")
+    }
+
+    @Test
+    @DisplayName("Resolve Conflicts opens the merge dialog; Resolved files are not offered again")
+    fun resolveConflictsOpensTheMergeDialog() {
+        val (a, b) = conflictingRoots("resolve")
+        val (_, notification) = notified { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
+        val dialogs = recordMergeDialogs()
+        val conflicting = BranchFixtures.virtualFile(a.resolve(ONE))
+        changeListsTaken(a)
+        val provider = checkNotNull(CvsVcs2.getInstance(project.get()).mergeProvider)
+
+        BranchFixtures.click(notification, "Resolve Conflicts…")
+
+        assertEquals(listOf(listOf(conflicting) to provider), dialogs)
+        assertFalse(notification.isExpired, "the report stays while conflicts may remain")
+
+        // Resolved the way the merge dialog does it: the file without markers, then the provider told.
+        dialogs.clear()
+        TestData.edit(a.resolve(ONE), "one, resolved\n".toByteArray())
+        provider.conflictResolvedForFile(BranchFixtures.virtualFile(a.resolve(ONE)))
+        changeListsTaken(a)
+
+        BranchFixtures.click(notification, "Resolve Conflicts…")
+
+        assertEquals(emptyList<Any>(), dialogs)
+        assertTrue(notification.isExpired, "the report closes when no conflict is left")
+
+        // A report whose conflicting file is deleted meanwhile drops it quietly.
+        val gone = a.resolve(TWO)
+        val (_, other) = notified {
+            CvsRunner.notify(project.get(), BranchReport("Switch to BR_RELEASE", listOf(a.fileName.toString()), emptyList(),
+                listOf("${a.fileName}/$TWO"), emptyList(), conflictFiles = listOf(gone.toAbsolutePath().normalize())))
+        }
+        Files.delete(gone)
+
+        BranchFixtures.click(other, "Resolve Conflicts…")
+
+        assertEquals(emptyList<Any>(), dialogs)
+        assertTrue(other.isExpired)
+    }
+
+    @Test
+    @DisplayName("Show Merge opens the branch popup")
+    fun showMergeOpensTheBranchPopup() {
+        val (a, b) = roots("show-merge", branches = listOf("BR_RELEASE"))
+        MergeService.getInstance(project.get()).record(
+            a, MergeService.UnfinishedMerge("BR_FIX", MergeService.TRUNK, mapOf(ONE to "1.1"), emptyMap()),
+        )
+        val (report, notification) = notified { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
+        assertEquals(listOf(a.fileName.toString() to "unfinished merge of BR_FIX"), report!!.skipped)
+        val opened = mutableListOf<Project>()
+        val showPopup = CvsRunner.showPopup
+        CvsRunner.showPopup = { opened += it }
+        try {
+            BranchFixtures.click(notification, "Show Merge")
+        } finally {
+            CvsRunner.showPopup = showPopup
+        }
+
+        assertEquals(listOf(project.get()), opened)
     }
 
     @Test
@@ -785,6 +846,47 @@ class BranchSwitchTest {
         refreshed(project.get())
         roots.forEach { BranchListService.getInstance(project.get()).set(it, branches, System.currentTimeMillis()) }
         return roots[0] to roots[1]
+    }
+
+    /**
+     * [roots] `<prefix>-a` and `<prefix>-b` with `BR_RELEASE`, where bob changed [ONE] on the branch and alice has her
+     * own uncommitted edit of that line, so that a switch of `<prefix>-a` merges with a conflict; `<prefix>-b` is on
+     * `BR_RELEASE` already.
+     */
+    private fun conflictingRoots(prefix: String): Pair<Path, Path> {
+        val (a, b) = roots(prefix, branches = listOf("BR_RELEASE"))
+        commitAsBob(a, "BR_RELEASE", ONE, "one on the branch\n")
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        session.updateWith(project.get(), b, UpdateOptions(branch = "BR_RELEASE"))
+        refreshed(project.get())
+        return a to b
+    }
+
+    /**
+     * The merge dialogs opened in the project from now on, as the files and the provider each was opened for: the IDE's
+     * VCS helper is replaced by one that records them and opens nothing.
+     */
+    private fun recordMergeDialogs(): MutableList<Pair<List<VirtualFile>, MergeProvider>> {
+        val project = project.get()
+        val opened = mutableListOf<Pair<List<VirtualFile>, MergeProvider>>()
+        val recorder = object : AbstractVcsHelperImpl(project) {
+            // From build 263 every merge dialog call ends here; the two-argument showMergeDialog is final.
+            override fun showMergeDialogWithResult(
+                files: List<VirtualFile>,
+                provider: MergeProvider,
+                customizer: MergeDialogCustomizer,
+            ): MergeDialogResult {
+                opened += files.toList() to provider
+                return object : MergeDialogResult {
+                    override fun getProcessedFiles(): List<VirtualFile> = emptyList()
+                    override fun shouldFinishMerge(): Boolean = false
+                }
+            }
+        }
+        val disposable = Disposer.newDisposable()
+        Disposer.register(project, disposable)
+        project.replaceService(AbstractVcsHelper::class.java, recorder, disposable)
+        return opened
     }
 
     /** [HEADER]'s content: `$Header$`, then lines 2 to 8, with [second] and [last] in place of lines 2 and 8. */

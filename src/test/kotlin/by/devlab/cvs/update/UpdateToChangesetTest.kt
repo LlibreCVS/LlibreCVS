@@ -298,6 +298,53 @@ class UpdateToChangesetTest {
         assertEquals(listOf("Back to Trunk"), notification.actions.map { it.templateText })
     }
 
+    @Test
+    @DisplayName("Back to Trunk brings the updated roots back")
+    fun backToTrunkBringsTheUpdatedRootsBack() {
+        val a = root("back-a")
+        val b = root("back-b")
+        edit(a, ONE, "one, changeset\n", "the changeset")
+        Thread.sleep(PAUSE)
+        edit(a, ONE, "one, later\n", "a later edit")
+        edit(b, ONE, "one, later\n", "a later edit")
+        val cutoff = cutoff(a, "the changeset")
+        val (_, update) = BranchFixtures.notified(project.get()) { switcher().switch(SwitchTarget.Date(cutoff), listOf(a, b)) }
+        assertEquals("one, changeset\n", text(a, ONE))
+
+        val (_, back) = BranchFixtures.notified(project.get()) { BranchFixtures.click(update, "Back to Trunk") }
+
+        val shown = "${back.title}\n${back.content}"
+        println(shown)
+        for (root in listOf(a, b)) {
+            assertEquals(BranchState.TRUNK, BranchState.read(root))
+            assertEquals("one, later\n", text(root, ONE))
+        }
+        assertTrue(shown.contains("Switched: ${a.fileName}, ${b.fileName}"), shown)
+        assertTrue(update.isExpired, "the update report is closed")
+    }
+
+    @Test
+    @DisplayName("Back to Trunk after a folder update")
+    fun backToTrunkAfterAFolderUpdate() {
+        val root = root("back-folder")
+        edit(root, TWO, "two, changeset\n", "the changeset")
+        Thread.sleep(PAUSE)
+        edit(root, TWO, "two, later\n", "a later edit")
+        val cutoff = cutoff(root, "the changeset")
+        val (report, update) = BranchFixtures.notified(project.get()) {
+            switcher().switch(SwitchTarget.Date(cutoff), listOf(root.resolve("dir")))
+        }
+        assertEquals("two, changeset\n", text(root, TWO))
+        assertEquals(BranchKind.DATE, BranchState.read(root.resolve("dir")).kind)
+        assertEquals(listOf<ReportAction>(ReportAction.BackToTrunk(listOf(root))), report!!.actions)
+
+        BranchFixtures.notified(project.get()) { BranchFixtures.click(update, "Back to Trunk") }
+
+        assertEquals(BranchState.TRUNK, BranchState.read(root))
+        assertEquals(BranchState.TRUNK, BranchState.read(root.resolve("dir")), "no sticky date is left on the folder")
+        assertEquals("two, later\n", text(root, TWO))
+    }
+
     // Review focus, design decision 12: a root that turned out to be on a tag at run time is skipped, not updated.
     @Test
     @DisplayName("Root on a tag at run time is skipped")

@@ -72,6 +72,9 @@ internal object CvsRunner {
         if (!project.isDisposed) VcsDirtyScopeManager.getInstance(project).dirDirtyRecursively(dir)
     }
 
+    /** Opens the branch popup for Show Merge; tests replace it, since a headless test cannot show a popup. */
+    internal var showPopup: (Project) -> Unit = { BranchPopup.show(it, null) }
+
     /** Shows [report] as one notification of the plugin's group (design decision 9). */
     fun notify(project: Project, report: BranchReport) {
         val type = when {
