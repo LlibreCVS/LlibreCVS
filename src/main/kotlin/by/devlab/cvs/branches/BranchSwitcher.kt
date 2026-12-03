@@ -201,16 +201,20 @@ class BranchSwitcher internal constructor(
         var conflicts = Conflicts()
         val failed = ArrayList<Pair<String, String>>()
         val active = steps.filter { it.skip == null }
-        // The roots a cancel left unreached: every active one until the loop has handled it.
+        // The roots a cancel left unreached: every active one until its update started.
         val reached = HashSet<Step>()
+        val cancelled = ArrayList<Pair<String, String>>()
         var wasCancelled = false
-        val updates = {
+        val updates: () -> Unit = {
             // Caught inside the shelf's restore `finally`, so the restore notes join the cancel report (decision 14).
+            var current: Step? = null
             try {
                 for (step in active) {
                     ProgressManager.checkCanceled()
-                    val result = update(step.root, target, step.name)
+                    current = step
                     reached += step
+                    val result = update(step.root, target, step.name)
+                    current = null
                     if (result.error != null) {
                         failed += step.name to result.error
                         continue
@@ -221,6 +225,7 @@ class BranchSwitcher internal constructor(
                 }
             } catch (_: ProcessCanceledException) {
                 wasCancelled = true
+                current?.let { cancelled += it.name to cancelText(target) }
             }
         }
         // Shelve and Switch: the edits are set aside around the updates and brought back (shelve-and-switch decision 13).
@@ -250,11 +255,15 @@ class BranchSwitcher internal constructor(
         val report = BranchReport(
             title, switched, skipped, conflicts.names, failed, switchedLabel = label, notes = notes,
             conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary,
-            backToTrunk = if (target is SwitchTarget.Date) backToTrunk(updated) else emptyList(),
+            backToTrunk = if (target is SwitchTarget.Date) backToTrunk(updated) else emptyList(), cancelled = cancelled,
         )
         CvsRunner.notify(project, report)
         return report
     }
+
+    /** What the report says of a root whose update a cancel interrupted (cancellable-branch-operations decision 9). */
+    @Suppress("UNUSED_PARAMETER")
+    private fun cancelText(target: SwitchTarget): String = "may be partly switched; run the switch again"
 
     /**
      * The working-copy roots that hold the [updated] paths of an update to a date, each once: a root itself, a folder's
@@ -290,8 +299,10 @@ class BranchSwitcher internal constructor(
             // A cancel or another control-flow exception ends the operation; it is not a root's failure (decision 22).
             if (e is ControlFlowException) throw e
             e.message ?: e.toString()
+        } finally {
+            // Also after a cancel, which may have left the root partly updated (cancellable-branch-operations decision 6).
+            CvsRunner.refresh(project, root)
         }
-        CvsRunner.refresh(project, root)
         return UpdateResult(error, Conflicts.of(updated) { relative(root, name, it) })
     }
 
