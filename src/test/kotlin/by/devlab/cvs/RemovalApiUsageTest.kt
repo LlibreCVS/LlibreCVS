@@ -43,7 +43,7 @@ class RemovalApiUsageTest {
         // together with VcsContext, use any other platform class that references a forbidden name.
         val resource = "com/intellij/openapi/vcs/actions/VcsContextWrapper.class"
         val bytes = checkNotNull(javaClass.classLoader.getResourceAsStream(resource)) { "$resource not found" }.use { it.readAllBytes() }
-        assertEquals(setOf(VCS_CONTEXT), forbiddenNamesIn(bytes) intersect setOf(VCS_CONTEXT))
+        assertEquals(listOf(resource), offenders(mapOf(resource to bytes), VCS_CONTEXT))
     }
 
     private fun assertNoReferences(forbidden: String) {
@@ -52,9 +52,13 @@ class RemovalApiUsageTest {
             "com/intellij/cvsSupport2/actions/AbstractAction.class" in classes,
             "the scan did not read AbstractAction.class; read ${classes.size} class files",
         )
-        val offenders = classes.filterValues { forbidden in forbiddenNamesIn(it) }.keys.sorted()
+        val offenders = offenders(classes, forbidden)
         assertTrue(offenders.isEmpty(), "classes referencing $forbidden:\n" + offenders.joinToString("\n"))
     }
+
+    /** The class files of [classes] (path -> bytes) that reference [forbidden], sorted by path. */
+    private fun offenders(classes: Map<String, ByteArray>, forbidden: String): List<String> =
+        classes.filterValues { forbidden in forbiddenNamesIn(it) }.keys.sorted()
 
     /** Class files (path inside the output -> bytes) of the code sources of the upstream and the Kotlin classes. */
     private fun pluginClassFiles(): Map<String, ByteArray> {
