@@ -101,3 +101,21 @@ List them with `git log --oneline --grep "^upstream-patch:"`.
 Build from Git Bash with `./gradlew buildPlugin`; the ZIP lands in `build/distributions/`. Tests:
 `./gradlew test`; compatibility: `./gradlew verifyPlugin`. The optional JetBrains Runtime property is described in
 `build.gradle.kts`.
+
+## Publishing the source
+
+The public repository is a mirror of the development repository without its development-process files.
+`tools/mirror-public.sh` replays the new commits from Git Bash, run inside the development repository:
+
+```
+bash tools/mirror-public.sh --public <public-repo> --dry-run         # list what would be mirrored
+bash tools/mirror-public.sh --public <public-repo> --tag v1.0.N      # mirror and tag a release
+bash tools/mirror-public.sh --public <public-repo> --tag v1.0.N --push
+```
+
+It replays every new non-merge commit after the sync point (the ref `refs/mirror/public`; the first run names
+it with `--since <commit>`) as a commit by `librecvs` at the original author date, without `Co-Authored-By`
+trailers and without commits left empty. The public `main` moves only when its tree then equals the development
+tree without those files; `--align` adds one commit that makes them equal. Nothing is pushed without `--push`,
+and then only `main` and the tag of this run. `bash tools/test-mirror-public.sh` checks the script against
+throwaway repositories.
