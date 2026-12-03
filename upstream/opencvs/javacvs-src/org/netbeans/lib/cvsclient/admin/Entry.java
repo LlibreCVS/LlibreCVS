@@ -52,8 +52,16 @@ public final class Entry implements Cloneable {
 
   // Static =================================================================
 
-  @NonNls private static final String DATE_FORMAT_STR = "yyyy.MM.dd.hh.mm.ss";
-  public static final SyncDateFormat STICKY_DATE_FORMAT = new SyncDateFormat(new SimpleDateFormat(DATE_FORMAT_STR));
+  // LibreCVS upstream-patch: CVS writes sticky dates (CVS/Tag, CVS/Entries "D...") with a 24-hour hour and in UTC;
+  // the 12-hour "hh" in the default time zone read an afternoon date 12 hours off and shifted by the local zone.
+  @NonNls private static final String DATE_FORMAT_STR = "yyyy.MM.dd.HH.mm.ss";
+  public static final SyncDateFormat STICKY_DATE_FORMAT = new SyncDateFormat(createStickyDateFormat());
+
+  private static SimpleDateFormat createStickyDateFormat() {
+    SimpleDateFormat format = new SimpleDateFormat(DATE_FORMAT_STR, Locale.US);
+    format.setTimeZone(TimeZone.getTimeZone("UTC"));
+    return format;
+  }
 
   private static SyncDateFormat lastModifiedDateFormatter;
   private boolean isAddedFile = false;
