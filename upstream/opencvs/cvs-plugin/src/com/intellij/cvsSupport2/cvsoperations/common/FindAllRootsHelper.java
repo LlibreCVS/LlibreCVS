@@ -16,9 +16,7 @@
 package com.intellij.cvsSupport2.cvsoperations.common;
 
 import com.intellij.cvsSupport2.CvsUtil;
-import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration;
 import com.intellij.openapi.Disposable;
-import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vfs.VfsUtilCore;
@@ -31,8 +29,6 @@ import org.jetbrains.annotations.TestOnly;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.charset.Charset;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.nio.file.Files;
@@ -45,12 +41,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 
 import static com.intellij.util.containers.ContainerUtil.map;
@@ -133,46 +126,50 @@ public class FindAllRootsHelper {
                                                             @NotNull ScanProgress progress,
                                                             @NotNull Predicate<Path> shouldVisit,
                                                             @NotNull Predicate<Path> unreadable) {
-    final Deque<Path> pending = new ArrayDeque<>();
+    // LibreCVS upstream-patch: each directory is queued with its parent's admin snapshot, so every admin file of every
+    // directory is read at most once per walk; a parent's snapshot is held only while its children are pending.
+    final Deque<Pending> pending = new ArrayDeque<>();
     final Set<Path> containerPaths = new HashSet<>();
     for (Path container : containers) {
       if (container == null) continue;
       final Path normalized = normalize(container);
       containerPaths.add(normalized);
       if (Files.isDirectory(normalized, LinkOption.NOFOLLOW_LINKS)) {
-        pending.addLast(normalized);
+        pending.addLast(new Pending(normalized, null, false));
       }
     }
 
     final Set<Path> visited = new HashSet<>();
     final List<Path> found = new ArrayList<>();
-    // LibreCVS upstream-patch: the admin data of each parent is read once per walk (see ParentAdmin).
-    final AdminCache cache = new AdminCache();
+    final CvsAdminSnapshot.AdminCharsets charsets = CvsAdminSnapshot.AdminCharsets.current();
     int scannedDirectories = 0;
     int errors = 0;
     final List<Path> failed = new ArrayList<>();
 
     while (!pending.isEmpty()) {
       progress.checkCanceled();
-      final Path directory = pending.removeFirst();
+      final Pending next = pending.removeFirst();
+      final Path directory = next.directory;
       final boolean container = containerPaths.contains(directory);
-      try {
-        if (!visited.add(directory) || !shouldVisit.test(directory)) continue;
+      if (!visited.add(directory) || !shouldVisit.test(directory)) continue;
 
-        scannedDirectories++;
-        progress.onDirectory(directory, scannedDirectories, found.size());
-        try {
-          if (isCvsWorkingCopyRoot(directory) && (container || !cache.isTrackedChild(directory))) {
-            found.add(directory);
-          }
+      scannedDirectories++;
+      progress.onDirectory(directory, scannedDirectories, found.size());
+      CvsAdminSnapshot snapshot = null;
+      boolean snapshotFailed = false;
+      try {
+        snapshot = CvsAdminSnapshot.read(directory, charsets);
+        if (snapshot != null && !container && next.parentFailed) {
+          throw new IOException("Cannot read the CVS admin files of " + directory.getParent());
         }
-        catch (IOException | SecurityException e) {
-          errors++;
-          if (failed.size() < MAX_FAILED_PATHS) failed.add(directory);
+        if (snapshot != null && (container || next.parent == null || !next.parent.tracks(directory, snapshot))) {
+          found.add(directory);
         }
       }
-      finally {
-        if (!container) cache.childDone(directory);
+      catch (IOException | SecurityException e) {
+        if (snapshot == null) snapshotFailed = true;
+        errors++;
+        if (failed.size() < MAX_FAILED_PATHS) failed.add(directory);
       }
 
       final List<Path> children = new ArrayList<>();
@@ -191,12 +188,25 @@ public class FindAllRootsHelper {
         continue;
       }
       children.sort(Comparator.comparing(Path::toString));
-      pending.addAll(children);
-      cache.expectChildren(directory, (int)children.stream().filter(child -> !containerPaths.contains(child)).count());
+      for (Path child : children) pending.addLast(new Pending(child, snapshot, snapshotFailed));
     }
 
     found.sort(Comparator.comparing(Path::toString));
     return new ScanResult(found, scannedDirectories, errors, failed);
+  }
+
+  // LibreCVS upstream-patch: a directory the walk will check, with the admin snapshot of the parent that listed it (null
+  // when the parent is not a working-copy directory or the directory is a container) and whether reading it failed.
+  private static final class Pending {
+    final Path directory;
+    final @Nullable CvsAdminSnapshot parent;
+    final boolean parentFailed;
+
+    Pending(@NotNull Path directory, @Nullable CvsAdminSnapshot parent, boolean parentFailed) {
+      this.directory = directory;
+      this.parent = parent;
+      this.parentFailed = parentFailed;
+    }
   }
 
   private static DirectoryStream<Path> newDirectoryStream(@NotNull Path directory, @NotNull Predicate<Path> unreadable)
@@ -271,143 +281,16 @@ public class FindAllRootsHelper {
     }
   }
 
+  // LibreCVS upstream-patch: whether `directory`, a working-copy directory, is a tracked subdirectory of its parent
+  // (CvsAdminSnapshot.tracks); false when the parent is not a working-copy directory.
   static boolean isTrackedChild(Path directory) throws IOException {
     Path parent = directory.getParent();
     if (parent == null) return false;
-    ParentAdmin admin = ParentAdmin.read(parent);
-    return admin != null && admin.tracks(directory);
-  }
-
-  /**
-   * LibreCVS upstream-patch: the parsed admin data of a working-copy directory that its subdirectories are checked
-   * against: its directory entries after Entries.Log, its trimmed Root and its Repository, each decoded with every
-   * candidate encoding. The admin files are decoded with each usual CVS encoding (the CVS settings' encoding, UTF-8,
-   * the OS encoding) and a name matches if any of them yields it, so Cyrillic names written in UTF-8 or windows-1251
-   * are recognized. A malformed decoding simply does not match.
-   */
-  private static final class ParentAdmin {
-    private final List<Charset> myCharsets;
-    private final List<Set<String>> myListed;
-    private final List<String> myRepositories;
-    private final String myRoot;
-
-    private ParentAdmin(List<Charset> charsets, List<Set<String>> listed, List<String> repositories, String root) {
-      myCharsets = charsets;
-      myListed = listed;
-      myRepositories = repositories;
-      myRoot = root;
-    }
-
-    /** The admin data of `parent`, or null when it is not a working-copy directory. */
-    static ParentAdmin read(@NotNull Path parent) throws IOException {
-      if (!isCvsWorkingCopyRoot(parent)) return null;
-      // LibreCVS upstream-patch: Entries~ while Entries is being replaced (see entriesFile).
-      byte[] entries = readEntries(parent);
-      Path log = parent.resolve("CVS/Entries.Log");
-      byte[] logBytes = Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS) ? readAdmin(log) : new byte[0];
-      byte[] repositoryBytes = readAdmin(parent.resolve("CVS/Repository"));
-      String root = new String(readAdmin(parent.resolve("CVS/Root")), StandardCharsets.ISO_8859_1).trim();
-      List<Charset> charsets = List.copyOf(adminFileCharsets());
-      List<Set<String>> listed = new ArrayList<>();
-      List<String> repositories = new ArrayList<>();
-      for (Charset charset : charsets) {
-        // Entries.Log additions and removals are applied in order, so a log that an update has not merged yet counts.
-        Set<String> names = new HashSet<>();
-        for (String line : new String(entries, charset).split("\r?\n")) {
-          String entry = directoryEntry(line);
-          if (entry != null) names.add(entry);
-        }
-        for (String line : new String(logBytes, charset).split("\r?\n")) {
-          String entry = line.length() > 2 ? directoryEntry(line.substring(2)) : null;
-          if (entry == null) continue;
-          if (line.startsWith("A ")) names.add(entry);
-          if (line.startsWith("R ")) names.remove(entry);
-        }
-        listed.add(names);
-        repositories.add(new String(repositoryBytes, charset).trim().replaceAll("/+$", ""));
-      }
-      return new ParentAdmin(charsets, listed, repositories, root);
-    }
-
-    /** Whether `directory`, a working-copy directory whose parent this is, is a tracked subdirectory of it. */
-    boolean tracks(@NotNull Path directory) throws IOException {
-      String name = directory.getFileName().toString();
-      byte[] childRepositoryBytes = readAdmin(directory.resolve("CVS/Repository"));
-      String childRoot = new String(readAdmin(directory.resolve("CVS/Root")), StandardCharsets.ISO_8859_1).trim();
-      if (!myRoot.equals(childRoot)) return false;
-      // LibreCVS upstream-patch: where the file system ignores case (Windows), the repository may hold two directories
-      // whose names differ only in case; both are checked out into one local directory, whose CVS/Repository ends with
-      // the spelling written last. The entry name and the repository path are then compared without regard to case
-      // (probed only when the exact comparison fails).
-      return continues(name, childRepositoryBytes, false) ||
-             resolvesRegardlessOfCase(directory) && continues(name, childRepositoryBytes, true);
-    }
-
-    // Whether this lists the directory `name` and the child's repository path continues this one's, in any candidate
-    // encoding; names compared without regard to case if `ignoreCase`.
-    private boolean continues(@NotNull String name, byte[] childRepositoryBytes, boolean ignoreCase) {
-      boolean tracked = false;
-      boolean repositoryContinues = false;
-      for (int i = 0; i < myCharsets.size(); i++) {
-        tracked |= ignoreCase ? myListed.get(i).stream().anyMatch(entry -> entry.equalsIgnoreCase(name))
-                              : myListed.get(i).contains(name);
-        String childRepository = new String(childRepositoryBytes, myCharsets.get(i)).trim();
-        String continuation = myRepositories.get(i) + "/" + name;
-        repositoryContinues |= ignoreCase ? childRepository.equalsIgnoreCase(continuation) : childRepository.equals(continuation);
-      }
-      return tracked && repositoryContinues;
-    }
-  }
-
-  /**
-   * LibreCVS upstream-patch: the admin data of the parents during one walk. A parent's data is read when the first of
-   * its subdirectories is checked and dropped once the walk has taken every subdirectory it listed from the queue,
-   * so memory stays bounded by the pending part of the walk. A parent whose data was dropped, or that the walk did
-   * not list, is read again when asked.
-   */
-  private static final class AdminCache {
-    private static final ParentAdmin NOT_A_WORKING_COPY = new ParentAdmin(List.of(), List.of(), List.of(), "");
-    private final Map<Path, ParentAdmin> myAdmins = new HashMap<>();
-    private final Map<Path, Integer> myPendingChildren = new HashMap<>();
-
-    boolean isTrackedChild(@NotNull Path directory) throws IOException {
-      Path parent = directory.getParent();
-      if (parent == null) return false;
-      ParentAdmin admin = myAdmins.get(parent);
-      if (admin == null) {
-        admin = ParentAdmin.read(parent);
-        if (admin == null) admin = NOT_A_WORKING_COPY;
-        if (myPendingChildren.containsKey(parent)) myAdmins.put(parent, admin);
-      }
-      return admin != NOT_A_WORKING_COPY && admin.tracks(directory);
-    }
-
-    /** The walk queued `count` subdirectories of `directory` that it will take from the queue later. */
-    void expectChildren(@NotNull Path directory, int count) {
-      if (count > 0) myPendingChildren.put(directory, count);
-    }
-
-    /** The walk took `directory`, queued by the listing of its parent, from the queue. */
-    void childDone(@NotNull Path directory) {
-      Path parent = directory.getParent();
-      if (parent == null) return;
-      Integer pending = myPendingChildren.get(parent);
-      if (pending == null) return;
-      if (pending > 1) {
-        myPendingChildren.put(parent, pending - 1);
-      }
-      else {
-        myPendingChildren.remove(parent);
-        myAdmins.remove(parent);
-      }
-    }
-  }
-
-  // LibreCVS upstream-patch: the directory name of a `D/<name>/...` entry line, or null.
-  private static String directoryEntry(@NotNull String line) {
-    if (!line.startsWith("D/")) return null;
-    int end = line.indexOf('/', 2);
-    return end > 2 ? line.substring(2, end) : null;
+    CvsAdminSnapshot.AdminCharsets charsets = CvsAdminSnapshot.AdminCharsets.current();
+    CvsAdminSnapshot parentSnapshot = CvsAdminSnapshot.read(parent, charsets);
+    if (parentSnapshot == null) return false;
+    CvsAdminSnapshot snapshot = CvsAdminSnapshot.read(directory, charsets);
+    return snapshot != null && parentSnapshot.tracks(directory, snapshot);
   }
 
   // LibreCVS upstream-patch: whether the file system finds `directory` under its path in upper and in lower case,
@@ -437,27 +320,10 @@ public class FindAllRootsHelper {
     Disposer.register(parent, () -> ourAdminReadListener = null);
   }
 
-  private static byte[] readAdmin(@NotNull Path file) throws IOException {
+  static byte[] readAdmin(@NotNull Path file) throws IOException {
     Consumer<Path> listener = ourAdminReadListener;
     if (listener != null) listener.accept(file);
     return Files.readAllBytes(file);
-  }
-
-  // LibreCVS upstream-patch: candidate encodings of CVS admin files, see isTrackedChild.
-  private static @NotNull Set<Charset> adminFileCharsets() {
-    Set<Charset> charsets = new LinkedHashSet<>();
-    if (ApplicationManager.getApplication() != null) {
-      String configured = CvsApplicationLevelConfiguration.getInstance().ENCODING;
-      if (!CvsApplicationLevelConfiguration.DEFAULT.equals(configured) && Charset.isSupported(configured)) {
-        charsets.add(Charset.forName(configured));
-      }
-    }
-    charsets.add(StandardCharsets.UTF_8);
-    String nativeEncoding = System.getProperty("native.encoding");
-    if (nativeEncoding != null && Charset.isSupported(nativeEncoding)) {
-      charsets.add(Charset.forName(nativeEncoding));
-    }
-    return charsets;
   }
 
   private static @NotNull Path normalize(@NotNull Path path) {
