@@ -1,10 +1,12 @@
 package by.devlab.cvs.branches
 
 import com.intellij.cvsSupport2.cvsoperations.common.CvsAdminSnapshot
+import com.intellij.cvsSupport2.cvsoperations.common.FindAllRootsHelper
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * The mixed count of one working-copy root kept per directory (design decision 9), so that a change re-reads only its
@@ -14,10 +16,15 @@ import java.nio.file.Path
  */
 internal class MixedModel(val root: Path) {
 
-    private class Directory(
+    /**
+     * One directory as last read: its file counts per sticky value, its tracked subdirectories, the membership part of
+     * its admin files, and the [stamp] of its CVS/Entries and CVS/Entries.Log taken before they were read.
+     */
+    private data class Directory(
         val counts: Map<StickyTag.Sticky?, Int>,
         val children: Set<Path>,
         val membership: CvsAdminSnapshot,
+        val stamp: List<Any>,
     )
 
     private var charsets = CvsAdminSnapshot.AdminCharsets.current()
@@ -69,7 +76,7 @@ internal class MixedModel(val root: Path) {
         val listed = listedNames(parent.membership) ?: return
         val (_, snapshot) = TrackedDirectories.tracked(listed, parent.membership, dir) ?: return
         pending[dir] = snapshot
-        directories[parentPath] = Directory(parent.counts, parent.children + dir, parent.membership)
+        directories[parentPath] = parent.copy(children = parent.children + dir)
     }
 
     /**
@@ -89,6 +96,17 @@ internal class MixedModel(val root: Path) {
             onDirectory(next.key)
             pending.remove(next.key)
             read(next.key, next.value, recheck = false)
+        }
+    }
+
+    /**
+     * Marks dirty every directory whose CVS/Entries or CVS/Entries.Log differs in size or modification time from when
+     * it was read (design decision 17), so that the next [run] reads them again even when the IDE missed the change.
+     * Reads only file attributes.
+     */
+    fun verify() {
+        for ((dir, directory) in directories) {
+            if (entriesStamp(dir) != directory.stamp) dirty.add(dir)
         }
     }
 
@@ -113,6 +131,7 @@ internal class MixedModel(val root: Path) {
      */
     private fun read(dir: Path, given: CvsAdminSnapshot?, recheck: Boolean) {
         directoriesRead++
+        val stamp = entriesStamp(dir)
         val snapshot = given ?: CvsAdminSnapshot.read(dir, charsets)
         if (snapshot == null || recheck && dir != root && !stillTracked(dir, snapshot)) {
             remove(dir)
@@ -139,7 +158,7 @@ internal class MixedModel(val root: Path) {
         }
         for (gone in before - children) remove(gone)
         pending.keys.filter { it.parent == dir && it !in children }.forEach { remove(it) }
-        directories[dir] = Directory(counts, children, membership(snapshot))
+        directories[dir] = Directory(counts, children, membership(snapshot), stamp)
     }
 
     /** Whether [dir], with its new [snapshot], is still tracked by its parent's kept admin data. */
@@ -163,7 +182,7 @@ internal class MixedModel(val root: Path) {
         dirty.removeIf { it.startsWith(dir) }
         val parentPath = dir.parent ?: return
         val parent = directories[parentPath] ?: return
-        if (dir in parent.children) directories[parentPath] = Directory(parent.counts, parent.children - dir, parent.membership)
+        if (dir in parent.children) directories[parentPath] = parent.copy(children = parent.children - dir)
     }
 
     private fun listedNames(snapshot: CvsAdminSnapshot): Set<String>? =
@@ -180,6 +199,23 @@ internal class MixedModel(val root: Path) {
         } catch (_: IOException) {
             snapshot
         }
+
+    /**
+     * The name, size and modification time of [dir]'s entries file (CVS/Entries, or CVS/Entries~ while it is replaced)
+     * and of its CVS/Entries.Log; `absent` for a missing one.
+     */
+    private fun entriesStamp(dir: Path): List<Any> {
+        val admin = dir.resolve("CVS")
+        val entries = FindAllRootsHelper.entriesFile(dir) ?: admin.resolve("Entries")
+        return listOf(entries, admin.resolve("Entries.Log")).flatMap { file ->
+            try {
+                val attributes = Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                listOf(file.fileName.toString(), attributes.size(), attributes.lastModifiedTime())
+            } catch (_: IOException) {
+                listOf(file.fileName.toString(), "absent")
+            }
+        }
+    }
 
     /** The subdirectories of [dir] on disk except `CVS`, sorted by path; none when it cannot be listed. */
     private fun subdirectories(dir: Path): List<Path> =

@@ -29,8 +29,11 @@ import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Told when the cached branch state of a project's CVS roots changed. */
@@ -227,8 +230,10 @@ class BranchStateService(private val project: Project) : Disposable {
     /**
      * The number of files of the working copy [root] on another branch than its root directory, for planning a branch
      * operation: the cached count when it is current for the root's present state, else the count of the root's
-     * pending scan, waited for up to [timeoutMillis]. The root is walked here only when the service does not know it,
-     * its last scan failed, its scan is held back by a running CVS command or the wait timed out.
+     * pending scan, waited for up to [timeoutMillis]. Before it is used, the root's mixed model is verified: the
+     * directories whose CVS/Entries or CVS/Entries.Log changed on disk since they were counted are read again, even
+     * when the IDE did not see the change (design decision 17). The root is walked here only when the service does
+     * not know it, its last scan failed, its scan is held back by a running CVS command or the wait timed out.
      */
     fun mixedFiles(root: Path, timeoutMillis: Long = MIXED_WAIT_MILLIS): Int {
         val path = pathOf(root.toString()) ?: root
@@ -250,9 +255,46 @@ class BranchStateService(private val project: Project) : Disposable {
         }
         // A count made for another state than the root's present one says nothing about it.
         val status = cached
-        if (status != null && status.state == BranchState.read(path)) return status.mixedFiles
+        if (status != null && status.state == BranchState.read(path)) {
+            verifiedCount(path, status.state, deadline)?.let { return it }
+        }
         directCounts.incrementAndGet()
         return MixedScan.count(path)
+    }
+
+    /**
+     * The mixed count of [root] in [state] after its model was verified and brought up to date on [scanExecutor]
+     * (published when it changed), or null when the root has no complete model or the wait passed [deadline].
+     */
+    private fun verifiedCount(root: Path, state: BranchState, deadline: Long): Int? {
+        val future = try {
+            scanExecutor.submit<Int?> {
+                val model = models[root]?.takeIf { it.complete } ?: return@submit null
+                model.verify()
+                model.run { dir ->
+                    onScanDirectory(dir)
+                    watch(dir)
+                }
+                val count = model.count(StickyTag.ofDirectoryTag(StickyTag.readDirectoryTag(root)))
+                update { current ->
+                    current.map {
+                        if (it.path == root && it.status.state == state) it.copy(status = RootStatus.of(state, count)) else it
+                    }
+                }
+                count.files
+            }
+        } catch (_: RejectedExecutionException) {
+            return null
+        }
+        return try {
+            future.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+        } catch (_: TimeoutException) {
+            future.cancel(false)
+            null
+        } catch (e: ExecutionException) {
+            LOG.warn("Cannot verify the mixed count of the CVS working copy $root", e.cause)
+            null
+        }
     }
 
     /** [lock] as the monitor that [mixedFiles] waits on; notified when a recomputation or a root's scan ends. */
