@@ -23,8 +23,9 @@ import org.junit.jupiter.api.extension.RegisterExtension
 import java.nio.file.Path
 
 /**
- * Capability changeset-merge, requirement "Merge and Undo of a changeset are offered for one trunk changeset"
- * (single-changeset-merge design decision 12): both actions against changesets loaded from the throwaway server.
+ * Capability changeset-merge, requirement "Merge and Undo of a changeset are offered for one changeset"
+ * (single-changeset-merge design decision 12, branch-changeset-merge design decision 5): both actions against
+ * changesets loaded from the throwaway server.
  */
 @TestApplication
 class ChangesetMergeActionTest {
@@ -49,8 +50,8 @@ class ChangesetMergeActionTest {
     }
 
     @Test
-    @DisplayName("Merge and Undo disabled for a branch changeset")
-    fun mergeAndUndoDisabledForABranchChangeset() {
+    @DisplayName("Merge and Undo enabled for a branch changeset")
+    fun mergeAndUndoEnabledForABranchChangeset() {
         val root = root("branch-cs")
         val module = root.fileName.toString()
         session.branch(module, "BR")
@@ -58,7 +59,7 @@ class ChangesetMergeActionTest {
         session.mapToCvs(project.get(), branch)
         edit(branch, "one on the branch\n", "branch edit")
 
-        assertEquals(listOf(false, false), enabled(changeset(branch, "branch edit")))
+        assertEquals(listOf(true, true), enabled(changeset(branch, "branch edit")))
     }
 
     @Test
