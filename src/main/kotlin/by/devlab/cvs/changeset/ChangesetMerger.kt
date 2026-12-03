@@ -2,14 +2,34 @@ package by.devlab.cvs.changeset
 
 import by.devlab.cvs.branches.BranchKind
 import by.devlab.cvs.branches.BranchPrompts
+import by.devlab.cvs.branches.BranchReport
 import by.devlab.cvs.branches.BranchState
 import by.devlab.cvs.branches.BranchSwitcher
+import by.devlab.cvs.branches.Conflicts
+import by.devlab.cvs.branches.CvsRunner
+import by.devlab.cvs.branches.LocalChanges
 import by.devlab.cvs.branches.MixedScan
 import by.devlab.cvs.changeset.ChangesetJoins.Direction
 import by.devlab.cvs.changeset.ChangesetJoins.Join
+import com.intellij.cvsSupport2.CvsUtil
+import com.intellij.cvsSupport2.actions.update.UpdateSettings
+import com.intellij.cvsSupport2.application.CvsEntriesManager
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
+import com.intellij.cvsSupport2.config.CvsConfiguration
 import com.intellij.cvsSupport2.connections.CvsRootParser
+import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
+import com.intellij.cvsSupport2.cvshandlers.CvsUpdatePolicy
+import com.intellij.cvsSupport2.cvsoperations.dateOrRevision.RevisionOrDate
+import com.intellij.cvsSupport2.updateinfo.UpdatedFilesProcessor
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vcs.update.UpdatedFiles
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.vcsUtil.VcsUtil
+import org.netbeans.lib.cvsclient.admin.Entry
+import org.netbeans.lib.cvsclient.command.KeywordSubstitution
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -73,6 +93,163 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
             RootPlan(root, name, null, files, skipped)
         }
 
+    /**
+     * Merges or undoes [changeset] in [roots] on the calling thread (never the UI thread), shows the report and returns
+     * it.
+     */
+    fun run(changeset: CvsChangeList, direction: Direction, roots: List<Path>): BranchReport? {
+        val plans = plan(changeset, direction, roots)
+        val active = plans.filter { it.skip == null }
+        val modified = LocalChanges.files(project, active.map { it.root }).values.flatten().toSet()
+        val merged = ArrayList<String>()
+        var conflicts = Conflicts()
+        val failed = ArrayList<Pair<String, String>>()
+        val headUpdated = ArrayList<String>()
+        val notChanged = ArrayList<String>()
+        for (plan in active) {
+            val result = try {
+                mergeRoot(plan, modified)
+            } finally {
+                CvsRunner.refresh(project, plan.root)
+            }
+            if (result.rootError != null) {
+                failed += plan.name to result.rootError
+                continue
+            }
+            failed += result.failedFiles
+            if (result.applied) merged += plan.name
+            conflicts += result.conflicts
+            headUpdated += result.headUpdated
+            notChanged += result.notChanged
+        }
+        val skipped = plans.mapNotNull { plan -> plan.skip?.let { plan.name to it } } + plans.flatMap { it.skippedFiles }
+        val notes = buildList {
+            if (headUpdated.isNotEmpty()) add("$ALSO_UPDATED ${headUpdated.joinToString(", ")}")
+            notChanged.forEach { add("Not changed: $it") }
+        }
+        val report = BranchReport(
+            title(changeset, direction), merged, skipped, conflicts.names, failed,
+            switchedLabel = if (direction == Direction.MERGE) "Merged" else "Undone", notes = notes,
+            conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary,
+        )
+        CvsRunner.notify(project, report)
+        return report
+    }
+
+    /** What one root's joins did. */
+    private class RootResult(
+        val rootError: String? = null,
+        val applied: Boolean = false,
+        val failedFiles: List<Pair<String, String>> = emptyList(),
+        val conflicts: Conflicts = Conflicts(),
+        val headUpdated: List<String> = emptyList(),
+        val notChanged: List<String> = emptyList(),
+    )
+
+    /**
+     * Joins each file of [plan] (decisions 3, 6, 10, 16, 17, 18): a first join that did not run fails the root, any
+     * other error fails only its file.
+     */
+    private fun mergeRoot(plan: RootPlan, modified: Set<Path>): RootResult {
+        var applied = false
+        var ran = false
+        val failedFiles = ArrayList<Pair<String, String>>()
+        var conflicts = Conflicts()
+        val headUpdated = ArrayList<String>()
+        val notChanged = ArrayList<String>()
+        for (step in plan.files) {
+            ProgressManager.checkCanceled()
+            ProgressManager.getInstance().progressIndicator?.text2 = step.name
+            val before = entry(step.file)
+            val messages = ArrayList<String>()
+            val updated = UpdatedFiles.create().also { CvsUpdatePolicy.fillGroups(it) }
+            val error = try {
+                join(step, updated, messages)
+            } finally {
+                restoreOptions(step.file, before)
+            }
+            if (error == CvsRunner.DID_NOT_RUN && !ran) return RootResult(rootError = error)
+            ran = true
+            if (error != null) {
+                failedFiles += step.name to error
+                continue
+            }
+            applied = true
+            val fileConflicts = Conflicts.of(updated) { step.name }
+            conflicts += fileConflicts
+            val after = entry(step.file)
+            if (before != null && after != null && before.revision != after.revision &&
+                !isAddedOrRemoved(before) && !isAddedOrRemoved(after)
+            ) {
+                headUpdated += step.name
+            }
+            val changed = fileConflicts.names.isNotEmpty() ||
+                (after != null && (after.isResultOfMerge || isAddedOrRemoved(after) || after.isConflict))
+            if (!changed) {
+                notChanged += "${step.name}: ${messages.joinToString("; ").ifEmpty { ALREADY_CONTAINS }}"
+                // `update -kk` re-fetched the file with compressed keywords: fetch it again with its own option.
+                if (step.file.toAbsolutePath().normalize() !in modified && after != null && Files.isRegularFile(step.file)) {
+                    reexpand(step.file)
+                }
+            }
+        }
+        return RootResult(null, applied, failedFiles, conflicts, headUpdated, notChanged)
+    }
+
+    /** `update -kk -j a [-j b]` of the one file of [step] (decision 3); the CVS error, or null. */
+    private fun join(step: FileStep, updated: UpdatedFiles, messages: MutableList<String>): String? {
+        val readOnly = CvsConfiguration.getInstance(project).MAKE_NEW_FILES_READONLY
+        val settings = FileUpdateSettings(step.join.first, step.join.second, KeywordSubstitution.KEYWORD_COMPRESSION, readOnly)
+        val handler = CommandCvsHandler.createUpdateHandler(arrayOf(VcsUtil.getFilePath(step.file.toFile(), false)), settings, project, updated)
+        handler.addCvsListener(UpdatedFilesProcessor(updated))
+        // Only CVS's own lines: the tagged-text (MT) lines of a file update are not messages.
+        return CvsRunner.run(project, handler, onMessage = { line -> line.trim().takeUnless { TAGGED_TEXT.matches(it) }?.let { messages += it } })
+    }
+
+    /** Deletes [file] and fetches it again with a plain `update` (decision 18), so its keywords expand. */
+    private fun reexpand(file: Path) {
+        Files.deleteIfExists(file)
+        // OpenCVS tells the server about the file from the IDE's view of the disk: it must see the file gone.
+        LocalFileSystem.getInstance().refreshAndFindFileByNioFile(file.parent)?.let { VfsUtil.markDirtyAndRefresh(false, false, true, it) }
+        val readOnly = CvsConfiguration.getInstance(project).MAKE_NEW_FILES_READONLY
+        val settings = FileUpdateSettings(null, null, null, readOnly)
+        val handler = CommandCvsHandler.createUpdateHandler(arrayOf(VcsUtil.getFilePath(file.toFile(), false)), settings, project, UpdatedFiles.create())
+        CvsRunner.run(project, handler)?.let { LOG.warn("Could not fetch $file again with its keywords expanded: $it") }
+    }
+
+    /**
+     * Puts [before]'s options back in [file]'s `CVS/Entries` line (decision 6): none when the file had no entry; a
+     * `-kb` entry is never touched. Also under a cancelled indicator.
+     */
+    private fun restoreOptions(file: Path, before: Entry?) {
+        ProgressManager.getInstance().executeNonCancelableSection {
+            val after = entry(file) ?: return@executeNonCancelableSection
+            val options = before?.options.orEmpty()
+            val current = after.options.orEmpty()
+            if (current == options || current == BINARY) return@executeNonCancelableSection
+            val fields = after.toString().split('/').toMutableList()
+            fields[4] = options
+            try {
+                CvsUtil.saveEntryForFile(file.toFile(), Entry.createEntryForLine(fields.joinToString("/")))
+            } catch (e: IOException) {
+                LOG.warn("Could not restore the keyword option of $file", e)
+                return@executeNonCancelableSection
+            }
+            LocalFileSystem.getInstance().refreshAndFindFileByNioFile(file.parent)?.let {
+                CvsEntriesManager.getInstance().clearCachedEntriesFor(it)
+            }
+        }
+    }
+
+    /** [file]'s `CVS/Entries` entry read from disk, or null. */
+    private fun entry(file: Path): Entry? = try {
+        CvsUtil.getEntriesIn(file.parent.toFile())?.getEntry(file.fileName.toString())
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun isAddedOrRemoved(entry: Entry): Boolean = entry.isAddedFile || entry.isRemoved
+
     /** [path] (relative to the repository root) below the module path [module], or null when it lies elsewhere. */
     private fun local(module: String?, path: String): String? = when {
         module == null -> null
@@ -81,10 +258,48 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
         else -> null
     }
 
+    /** The settings of one file's update: `-j branch1 [-j branch2]` when given, [keywords], sticky tags kept. */
+    private class FileUpdateSettings(
+        private val branch1: String?,
+        private val branch2: String?,
+        private val keywords: KeywordSubstitution?,
+        private val readOnly: Boolean,
+    ) : UpdateSettings {
+        override fun getPruneEmptyDirectories(): Boolean = true
+        override fun getBranch1ToMergeWith(): String? = branch1
+        override fun getBranch2ToMergeWith(): String? = branch2
+        override fun getResetAllSticky(): Boolean = false
+        override fun getDontMakeAnyChanges(): Boolean = false
+        override fun getCreateDirectories(): Boolean = true
+        override fun getCleanCopy(): Boolean = false
+        override fun getRevisionOrDate(): RevisionOrDate = RevisionOrDate.EMPTY
+        override fun getKeywordSubstitution(): KeywordSubstitution? = keywords
+        override fun getMakeNewFilesReadOnly(): Boolean = readOnly
+    }
+
     companion object {
         const val NOT_ON_TRUNK_OR_BRANCH = "not on the trunk or a branch"
         const val NO_FILES = "has none of the changeset's files"
         const val NO_FOLDER = "its folder is not in the working copy"
+        const val ALREADY_CONTAINS = "already contains the changeset"
+        const val ALSO_UPDATED = "Also updated to the head of its branch:"
+
+        private const val BINARY = "-kb"
+
+        /** A tagged-text line of the CVS protocol (`+updated`, `text U`, `fname a.txt`, `newline`, `-updated`). */
+        private val TAGGED_TEXT = Regex("[+-][a-z]+|(text|fname|date|rev)( .*)?|newline")
+
+        private val LOG = logger<ChangesetMerger>()
+
+        /** The report title (decision 13): the changeset's number and its comment's first line. */
+        fun title(changeset: CvsChangeList, direction: Direction): String {
+            val text = when (direction) {
+                Direction.MERGE -> "Merge changeset ${changeset.number} into current"
+                Direction.UNDO -> "Undo changeset ${changeset.number}"
+            }
+            val comment = changeset.comment.orEmpty().lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+            return if (comment.isNullOrEmpty()) text else "$text: $comment"
+        }
 
         /**
          * The module path of the working copy [root] from its `CVS/Repository` (decision 8): relative as written, or
