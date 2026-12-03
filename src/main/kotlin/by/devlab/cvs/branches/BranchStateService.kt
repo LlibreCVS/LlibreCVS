@@ -192,9 +192,11 @@ class BranchStateService(private val project: Project) : Disposable {
                             changed.add(dir)
                         }
                     }
-                    event is VFileDeleteEvent || event is VFileMoveEvent ->
-                        // A deleted or moved directory may hold roots.
-                        pathOf(eventPath)?.let { path -> if (cache.any { it.path.startsWith(path) }) rediscover = true }
+                    event is VFileDeleteEvent || event is VFileMoveEvent -> pathOf(eventPath)?.let { path ->
+                        // A deleted or moved directory may hold roots; inside a root it leaves the mixed count.
+                        if (cache.any { it.path.startsWith(path) }) rediscover = true
+                        if (event.file?.isDirectory == true && cache.any { path.startsWith(it.path) && path != it.path }) changed.add(path)
+                    }
                 }
             }
         }
@@ -383,6 +385,13 @@ class BranchStateService(private val project: Project) : Disposable {
             val known = rootPaths
             val discovered = if (rediscover || known == null) discoverRoots() else known
             rootPaths = discovered
+            // The models of roots that are gone are dropped on the thread that uses them.
+            val kept = discovered.toSet()
+            try {
+                scanExecutor.execute { models.keys.retainAll(kept) }
+            } catch (_: RejectedExecutionException) {
+                // Disposed: no scan uses the models any more.
+            }
             val states = discovered.map { it to BranchState.read(it) }
             var toScan: Map<Path, ScanRequest> = emptyMap()
             update { current ->
@@ -440,12 +449,10 @@ class BranchStateService(private val project: Project) : Disposable {
                 finished(root, failed = false)
                 continue
             }
-            val known = models[root]
-            val model = known ?: MixedModel(root).also { models[root] = it }
-            val full = request.full || known == null
+            val model = models.getOrPut(root) { MixedModel(root) }
             if (request.full) model.reset() else request.dirty.forEach(model::markDirty)
             val count = try {
-                run(root, model, full) { dir ->
+                run(root, model) { dir ->
                     onScanDirectory(dir)
                     if (disposed || commands.isBusy || stale(root, state)) throw ScanStopped()
                     watch(dir)
@@ -479,15 +486,16 @@ class BranchStateService(private val project: Project) : Disposable {
 
     /**
      * Runs [model] of [root] until it is complete, calling [onDirectory] before each directory it reads, and logs how
-     * many directories it read (design decision 12); [full] says whether the run started from an empty model.
+     * many directories it read since its last complete run, stopped runs included (design decision 12).
      */
-    private fun run(root: Path, model: MixedModel, full: Boolean, onDirectory: (Path) -> Unit) {
-        val started = System.nanoTime()
-        model.directoriesRead = 0
+    private fun run(root: Path, model: MixedModel, onDirectory: (Path) -> Unit) {
         model.run(onDirectory)
-        val millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-        val kind = if (full) "full" else "incremental"
+        val millis = TimeUnit.NANOSECONDS.toMillis(model.readNanos)
+        val kind = if (model.fullRun) "full" else "incremental"
         LOG.info("CVS mixed scan of $root: ${model.directoriesRead} directories read in $millis ms ($kind)")
+        model.directoriesRead = 0
+        model.readNanos = 0
+        model.fullRun = false
     }
 
     /** Whether a scan of [root] made for [state] is out of date: the root was requested again or its state changed. */

@@ -164,17 +164,6 @@ internal object StickyTag {
         }
     }
 
-    /**
-     * The sticky field of every file the directory of [snapshot] lists in `CVS/Entries`, with the additions and
-     * removals of its `CVS/Entries.Log` applied (`CvsAdminSnapshot.fileStickyFields`); none when they cannot be read.
-     */
-    fun fileStickyFields(snapshot: CvsAdminSnapshot): List<String> =
-        try {
-            snapshot.fileStickyFields()
-        } catch (_: IOException) {
-            emptyList()
-        }
-
     /** The first line of [dir]'s `CVS/Tag`, or null when there is none or it cannot be read. */
     fun readDirectoryTag(dir: Path): String? {
         val file = dir.resolve("CVS").resolve("Tag")

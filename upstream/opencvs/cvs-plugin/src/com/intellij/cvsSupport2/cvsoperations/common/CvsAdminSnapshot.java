@@ -47,7 +47,9 @@ import java.util.regex.Pattern;
  * <p>
  * The admin files are decoded with each usual CVS encoding ({@link AdminCharsets}) and a name matches if any of them
  * yields it, so Cyrillic names written in UTF-8 or windows-1251 are recognized; a malformed decoding simply does not
- * match. Not thread-safe: one snapshot is used by one thread.
+ * match. Not thread-safe: one snapshot is used by one thread, except a {@link #membershipOnly} copy, which holds only
+ * parts already read and is never written again, so it can be shared once safely published (as the root checker's
+ * parent cache does).
  */
 public final class CvsAdminSnapshot {
   private static final Pattern LINE_BREAK = Pattern.compile("\r?\n");
@@ -59,6 +61,8 @@ public final class CvsAdminSnapshot {
   // Root and Repository, read together.
   private String myRoot;
   private List<String> myRepositories;
+  // The repository paths without trailing slashes, as a parent's path that a child's continues.
+  private List<String> myParentRepositories;
   private byte[] myRepositoryBytes;
   private IOException myMembershipFailure;
 
@@ -122,6 +126,7 @@ public final class CvsAdminSnapshot {
     CvsAdminSnapshot copy = new CvsAdminSnapshot(myDirectory, myCharsets);
     copy.myRoot = myRoot;
     copy.myRepositories = myRepositories;
+    copy.myParentRepositories = myParentRepositories;
     copy.myRepositoryBytes = myRepositoryBytes;
     copy.myListed = myListed;
     copy.myFileStickyFields = List.of();
@@ -155,7 +160,7 @@ public final class CvsAdminSnapshot {
       tracked |= ignoreCase ? myListed.get(i).stream().anyMatch(entry -> entry.equalsIgnoreCase(name))
                             : myListed.get(i).contains(name);
       String childRepository = child.repositoryIn(charsets.get(i));
-      String continuation = TRAILING_SLASHES.matcher(myRepositories.get(i)).replaceAll("") + "/" + name;
+      String continuation = myParentRepositories.get(i) + "/" + name;
       repositoryContinues |= ignoreCase ? childRepository.equalsIgnoreCase(continuation) : childRepository.equals(continuation);
     }
     return tracked && repositoryContinues;
@@ -176,10 +181,14 @@ public final class CvsAdminSnapshot {
       byte[] repositoryBytes = FindAllRootsHelper.readAdmin(admin.resolve("Repository"));
       String root = new String(FindAllRootsHelper.readAdmin(admin.resolve(CvsUtil.CVS_ROOT_FILE)), StandardCharsets.ISO_8859_1).trim();
       List<String> repositories = new ArrayList<>();
+      List<String> parentRepositories = new ArrayList<>();
       for (Charset charset : myCharsets.list()) {
-        repositories.add(new String(repositoryBytes, charset).trim());
+        String repository = new String(repositoryBytes, charset).trim();
+        repositories.add(repository);
+        parentRepositories.add(TRAILING_SLASHES.matcher(repository).replaceAll(""));
       }
       myRepositories = repositories;
+      myParentRepositories = parentRepositories;
       myRepositoryBytes = repositoryBytes;
       myRoot = root;
     }

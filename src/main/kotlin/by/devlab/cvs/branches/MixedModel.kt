@@ -41,8 +41,12 @@ internal class MixedModel(val root: Path) {
     /** Directories of the model whose admin files changed since they were read. */
     private val dirty = LinkedHashSet<Path>()
 
-    /** How many directories the model read since [directoriesRead] was last reset by the caller. */
+    /** How many directories the model read, and in how many nanoseconds, since the caller last reset them. */
     var directoriesRead = 0
+    var readNanos = 0L
+
+    /** Whether the model has been reading the whole working copy since [reset], until the caller clears it. */
+    var fullRun = false
 
     init {
         reset()
@@ -58,6 +62,7 @@ internal class MixedModel(val root: Path) {
         pending.clear()
         dirty.clear()
         pending[root] = null
+        fullRun = true
     }
 
     /**
@@ -84,6 +89,15 @@ internal class MixedModel(val root: Path) {
      * directory before it is read and may throw to stop; the directories not read yet stay for the next run.
      */
     fun run(onDirectory: (Path) -> Unit) {
+        val started = System.nanoTime()
+        try {
+            runUntilComplete(onDirectory)
+        } finally {
+            readNanos += System.nanoTime() - started
+        }
+    }
+
+    private fun runUntilComplete(onDirectory: (Path) -> Unit) {
         while (true) {
             val changed = dirty.firstOrNull()
             if (changed != null) {
@@ -137,8 +151,16 @@ internal class MixedModel(val root: Path) {
             remove(dir)
             return
         }
+        val fields = try {
+            snapshot.fileStickyFields()
+        } catch (_: IOException) {
+            // The entries cannot be read now (cvs may be rewriting them): the directory keeps what the model had, and
+            // its unknown stamp makes verification read it again.
+            directories[dir] = directories[dir]?.copy(stamp = UNREAD) ?: Directory(emptyMap(), emptySet(), snapshot, UNREAD)
+            return
+        }
         val counts = HashMap<StickyTag.Sticky?, Int>()
-        for (field in StickyTag.fileStickyFields(snapshot)) counts.merge(StickyTag.ofEntry(field), 1, Int::plus)
+        for (field in fields) counts.merge(StickyTag.ofEntry(field), 1, Int::plus)
         val before = directories[dir]?.children.orEmpty()
         val children = LinkedHashSet<Path>()
         val listed = listedNames(snapshot)
@@ -215,6 +237,11 @@ internal class MixedModel(val root: Path) {
                 listOf(file.fileName.toString(), "absent")
             }
         }
+    }
+
+    private companion object {
+        /** The stamp of a directory whose entries could not be read: it equals no stamp read from disk. */
+        val UNREAD: List<Any> = listOf("unread")
     }
 
     /** The subdirectories of [dir] on disk except `CVS`, sorted by path; none when it cannot be listed. */
