@@ -14,6 +14,7 @@ import by.devlab.cvs.branches.TestPrompts
 import by.devlab.cvs.branches.runCancellable
 import by.devlab.cvs.changeset.ChangesetJoins.Direction
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
+import com.intellij.cvsSupport2.config.CvsConfiguration
 import com.intellij.cvsSupport2.connections.CvsRootParser
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
@@ -60,21 +61,18 @@ class ChangesetMergeTest {
         val module = module("tagroot")
         val a = copy(module, "module-a")
         val b = copy(module, "module-b")
-        edit(b, ONE, "one, changeset\n", "the changeset")
+        val trunk = copy(module, "tagroot-trunk")
+        edit(trunk, ONE, "one, changeset\n", "the changeset")
         session.tag(module, "RELEASE_1", "1.1.1.1")
         session.updateWith(project.get(), a, UpdateOptions(branch = "RELEASE_1"))
         refreshed(project.get())
 
-        val plan = merger().plan(changeset(b, "the changeset"), Direction.MERGE, listOf(a, b))
-
-        assertEquals(listOf("module-a" to "not on the trunk or a branch", "module-b" to null), plan.map { it.name to it.skip })
-        assertEquals(listOf(b.resolve(ONE)), plan[1].files.map { it.file })
-
-        val report = merger().run(changeset(b, "the changeset"), Direction.MERGE, listOf(a, b))!!
+        val report = merger().run(changeset(trunk, "the changeset"), Direction.MERGE, listOf(a, b))!!
 
         println(report.text())
         assertEquals("one\n", text(a, ONE))
         assertEquals(listOf("module-a" to ChangesetMerger.NOT_ON_TRUNK_OR_BRANCH), report.skipped)
+        assertEquals("one, changeset\n", text(b, ONE))
         assertEquals(listOf("module-b"), report.switched)
     }
 
@@ -84,10 +82,13 @@ class ChangesetMergeTest {
         val a = root("nofiles-a")
         val b = root("nofiles-b")
         edit(a, ONE, "one, changeset\n", "the changeset")
+        val before = contents(b)
 
-        val plan = merger().plan(changeset(a, "the changeset"), Direction.MERGE, listOf(a, b))
+        val report = merger().run(changeset(a, "the changeset"), Direction.MERGE, listOf(a, b))!!
 
-        assertEquals(listOf(name(a) to null, name(b) to ChangesetMerger.NO_FILES), plan.map { it.name to it.skip })
+        println(report.text())
+        assertEquals(before, contents(b))
+        assertEquals(listOf(name(b) to ChangesetMerger.NO_FILES), report.skipped)
     }
 
     @Test
@@ -104,11 +105,13 @@ class ChangesetMergeTest {
         session.add(project.get(), source.resolve("newdir/new.txt"))
         session.commit(project.get(), listOf(source.resolve("newdir/new.txt"), source.resolve(ONE)), "the changeset")
 
-        val plan = merger().plan(changeset(source, "the changeset"), Direction.MERGE, listOf(target)).single()
+        val report = merger().run(changeset(source, "the changeset"), Direction.MERGE, listOf(target))!!
 
-        assertEquals(null, plan.skip)
-        assertEquals(listOf("nofolder-target/newdir/new.txt" to ChangesetMerger.NO_FOLDER), plan.skippedFiles)
-        assertEquals(listOf(target.resolve(ONE)), plan.files.map { it.file })
+        println(report.text())
+        assertEquals(listOf("nofolder-target/newdir/new.txt" to ChangesetMerger.NO_FOLDER), report.skipped)
+        assertFalse(Files.exists(target.resolve("newdir")))
+        assertEquals("one, changeset\n", text(target, ONE))
+        assertEquals(listOf("nofolder-target"), report.switched)
     }
 
     // Review focus 1.
@@ -278,6 +281,27 @@ class ChangesetMergeTest {
         assertEquals("", session.keywordSubstitution(root.resolve(ONE)))
         assertEquals(emptyList<Path>(), changed(root), "the file is not modified")
         assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty(), report.text())
+    }
+
+    @Test
+    @DisplayName("Unchanged file keeps expanded keywords (read-only files)")
+    fun unchangedReadOnlyFileKeepsExpandedKeywords() {
+        val configuration = CvsConfiguration.getInstance(project.get())
+        configuration.MAKE_NEW_FILES_READONLY = true
+        try {
+            val root = root("readonly", one = lines())
+            edit(root, ONE, lines(2 to "L2 changeset"), "the changeset")
+
+            val report = merger().run(changeset(root, "the changeset"), Direction.MERGE, listOf(root))!!
+
+            println(report.text())
+            assertTrue(text(root, ONE).startsWith("\$Header: "), "the header is expanded")
+            assertEquals(lines(2 to "L2 changeset").lines().drop(1), text(root, ONE).lines().drop(1))
+            assertTrue(report.failed.isEmpty() && report.notes.none { it.contains(ChangesetMerger.KEYWORDS_COMPRESSED) }, report.text())
+            assertEquals(emptyList<Path>(), Files.list(root).use { files -> files.filter { it.fileName.toString().contains("librecvs") }.toList() })
+        } finally {
+            configuration.MAKE_NEW_FILES_READONLY = false
+        }
     }
 
     @Test
