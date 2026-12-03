@@ -753,6 +753,37 @@ class BranchSwitchTest {
         operations.finish()
     }
 
+    @Test
+    @DisplayName("Delete Branch cannot be cancelled")
+    fun deleteBranchCannotBeCancelled() {
+        val project = project.get()
+        val operations = BranchOperations.getInstance(project)
+        val root = session.newDirectory("not-cancellable")
+        prompts.confirmDelete = false
+        val cancellable = listOf<Pair<String, () -> Unit>>(
+            "switch" to { switcher().start(SwitchTarget.Branch("BR_RELEASE"), emptyList()) },
+            "back to trunk" to { switcher().start(SwitchTarget.Trunk, emptyList()) },
+            "merge" to { BranchMerger(project, prompts).start(SwitchTarget.Branch("BR_RELEASE"), emptyList()) },
+            "delete branch" to { BranchDeleter(project, prompts).start("BR_RELEASE", emptyList()) },
+            "new branch" to { BranchCreator(project, prompts).start(emptyList()) },
+            "complete merge" to { BranchPopup.perform(project, BranchChoice.CompleteMerge(root), null) },
+            "forget merge" to { BranchPopup.perform(project, BranchChoice.ForgetMerge(root), null) },
+        ).associate { (name, start) ->
+            start()
+            val flag = operations.lastCancellable
+            awaitIdle(operations)
+            name to flag
+        }
+
+        assertEquals(
+            mapOf(
+                "switch" to true, "back to trunk" to true, "merge" to true, "delete branch" to false,
+                "new branch" to false, "complete merge" to false, "forget merge" to false,
+            ),
+            cancellable,
+        )
+    }
+
     /** Waits up to a minute until [condition] holds: the click acts once the change list is up to date. */
     private fun awaitUntil(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
