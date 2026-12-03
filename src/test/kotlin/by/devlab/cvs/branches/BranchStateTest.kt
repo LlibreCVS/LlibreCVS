@@ -1,6 +1,8 @@
 package by.devlab.cvs.branches
 
 import by.devlab.vcs.FakeWorkingCopy
+import com.intellij.cvsSupport2.cvsoperations.common.FindAllRootsHelper
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.junit5.TestApplication
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -188,6 +190,32 @@ class BranchStateTest {
             assertEquals(before, FakeWorkingCopy.snapshot(root))
             server.soTimeout = 200
             assertThrows(SocketTimeoutException::class.java, { server.accept().close() }, "a connection was opened")
+        }
+    }
+
+    @Test
+    @DisplayName("Mixed scan reads each admin file once")
+    fun mixedScanReadsEachAdminFileOnce() {
+        val root = workingCopy()
+        val subdirectories = (0 until 50).map { subdirectory(root, "dir$it") }
+        FakeWorkingCopy.fileEntry(subdirectories[7], "a.txt", "TBR_RELEASE")
+        val reads = HashMap<Path, Int>()
+        val disposable = Disposer.newDisposable()
+
+        val count = try {
+            FindAllRootsHelper.setAdminReadListenerForTests({ reads.merge(it.toAbsolutePath().normalize(), 1, Int::plus) }, disposable)
+            MixedScan.count(root)
+        } finally {
+            Disposer.dispose(disposable)
+        }
+
+        assertEquals(1, count)
+        for (dir in listOf(root) + subdirectories) {
+            for (file in listOf("Entries", "Root", "Repository")) {
+                assertEquals(1, reads[dir.resolve("CVS/$file").toAbsolutePath().normalize()], "CVS/$file of $dir")
+            }
+            val log = reads[dir.resolve("CVS/Entries.Log").toAbsolutePath().normalize()] ?: 0
+            assertTrue(log <= 1, "CVS/Entries.Log of $dir read $log times")
         }
     }
 
