@@ -63,6 +63,9 @@ class DeleteBranchTest {
     fun rootWithFilesOnAnotherBranchIsSkipped() {
         val (a, _) = roots("stray", listOf("BR_FIX"))
         FakeWorkingCopy.fileEntry(a, "stray.txt", "TBR_FIX")
+        // The IDE sees the changed CVS/Entries, as it does after a console update once it has refreshed the files.
+        BranchFixtures.virtualFile(a).refresh(false, true)
+        BranchStateService.getInstance(project.get()).awaitRefresh()
 
         val report = deleter().delete("BR_FIX", listOf(a))
 

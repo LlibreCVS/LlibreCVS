@@ -25,7 +25,9 @@ class BranchDeleter(private val project: Project, private val prompts: BranchPro
     fun plan(branch: String, roots: List<Path>): List<Step> {
         val lists = BranchListService.getInstance(project)
         val projectRoots = (BranchStateService.getInstance(project).roots().map { it.path } + roots).distinctBy(::normalized)
-        val protecting = projectRoots.mapNotNull { root -> protection(root, branch)?.let { root to it } }
+        // Each root's own protection is read once, also for a chosen root.
+        val protections = projectRoots.associate { normalized(it) to protection(it, branch) }
+        val protecting = projectRoots.mapNotNull { root -> protections[normalized(root)]?.let { root to it } }
         val alike = roots.groupBy(BranchSwitcher::rootName).filterValues { it.size > 1 }.keys
         return roots.map { root ->
             // Two checkouts named alike stay apart in the question and the report: `<parent>/<name>`.
@@ -33,7 +35,7 @@ class BranchDeleter(private val project: Project, private val prompts: BranchPro
             val skip = if (lists.list(root)?.branches?.contains(branch) != true) {
                 "lacks the branch $branch"
             } else {
-                protection(root, branch) ?: run {
+                protections[normalized(root)] ?: run {
                     val location = CvsTags.moduleLocation(root)
                     // A protecting root whose module cannot be read protects every module (conservative).
                     protecting.firstOrNull { (other, _) ->
@@ -152,7 +154,7 @@ class BranchDeleter(private val project: Project, private val prompts: BranchPro
         val merge = MergeService.getInstance(project).unfinished(root)
         return when {
             BranchState.read(root) == BranchState(BranchKind.BRANCH, branch) -> "on $branch"
-            MixedScan.count(root) > 0 -> "has files on another branch"
+            BranchStateService.getInstance(project).mixedFiles(root) > 0 -> "has files on another branch"
             merge != null && (merge.source == branch || merge.target == branch) -> "$UNFINISHED_MERGE ${merge.source} into ${merge.target}"
             else -> null
         }

@@ -158,6 +158,7 @@ class BranchSwitcher internal constructor(
     fun plan(target: SwitchTarget, roots: List<Path>): List<Step> {
         val lists = BranchListService.getInstance(project)
         val merges = MergeService.getInstance(project)
+        val states = BranchStateService.getInstance(project)
         return roots.map { root ->
             val name = if (target is SwitchTarget.Date) pathName(root) else rootName(root)
             // A folder (update to a date) is checked by the root that holds it (changeset-update decision 17).
@@ -168,11 +169,11 @@ class BranchSwitcher internal constructor(
             val skip = unfinished ?: when (target) {
                 is SwitchTarget.Branch -> when {
                     lists.list(root)?.branches?.contains(target.name) != true -> "lacks the branch ${target.name}"
-                    state == BranchState(BranchKind.BRANCH, target.name) && MixedScan.count(root) == 0 -> "already on ${target.name}"
+                    state == BranchState(BranchKind.BRANCH, target.name) && states.mixedFiles(root) == 0 -> "already on ${target.name}"
                     else -> null
                 }
                 SwitchTarget.Trunk ->
-                    if (state == BranchState.TRUNK && MixedScan.count(root) == 0) "already on the trunk" else null
+                    if (state == BranchState.TRUNK && states.mixedFiles(root) == 0) "already on the trunk" else null
                 // Only the trunk or a date is updated to a date; a root that went to a branch or a tag after the action
                 // was enabled is skipped (changeset-update decisions 4, 6, 12). No branch list or "already on" check.
                 is SwitchTarget.Date -> when (state.kind) {

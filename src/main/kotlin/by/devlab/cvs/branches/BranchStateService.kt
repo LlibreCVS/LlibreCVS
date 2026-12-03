@@ -1,6 +1,7 @@
 package by.devlab.cvs.branches
 
 import com.intellij.cvsSupport2.CvsVcs2
+import com.intellij.cvsSupport2.cvsExecution.CvsOperationActivity
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -73,12 +74,14 @@ class BranchStateService(private val project: Project) : Disposable {
     private var scanScheduled: Future<*>? = null
     private var lastScan: Future<*>? = null
 
-    /**
-     * Bumped by every state request: a running scan whose generation is no longer current stops and is repeated, so
-     * that its result never lands on a newer state.
-     */
-    @Volatile
-    private var generation = 0L
+    /** The roots the running scan took and has not finished; guarded by [lock]. */
+    private val scanning = LinkedHashSet<Path>()
+
+    /** Whether a state recomputation runs now; guarded by [lock]. */
+    private var recomputing = false
+
+    /** The roots whose last scan failed, so that their cached count is not current; guarded by [lock]. */
+    private val unscanned = HashSet<Path>()
 
     /** Serializes the updates of [cache] from the two executors. */
     private val cacheLock = Any()
@@ -103,19 +106,38 @@ class BranchStateService(private val project: Project) : Disposable {
     /** Test hook: how many times the roots were looked for. */
     internal val discoveries = AtomicInteger()
 
+    /** Test hook: how many times [mixedFiles] walked a root itself instead of using a scan's count. */
+    internal val directCounts = AtomicInteger()
+
     init {
         val connection = project.messageBus.connect(this)
         connection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
             override fun after(events: List<VFileEvent>) = onFileEvents(events)
         })
-        connection.subscribe(ProjectLevelVcsManager.VCS_CONFIGURATION_CHANGED, VcsListener { refresh() })
+        // A mapping change finds the roots again; only new roots and roots whose state changed are scanned again.
+        connection.subscribe(ProjectLevelVcsManager.VCS_CONFIGURATION_CHANGED, VcsListener {
+            request(rediscover = true, scanAll = false, paths = emptyList())
+        })
         // With several roots the shown root follows the active editor (design decision 8).
         connection.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
             override fun selectionChanged(event: FileEditorManagerEvent) {
                 if (cache.size > 1) project.messageBus.syncPublisher(TOPIC).stateChanged()
             }
         })
+        // No mixed scan runs during a CVS command, which rewrites the admin files a scan reads; the roots requested
+        // meanwhile are scanned in one pass after the last command ends.
+        commands.addIdleListener({ resumeScans() }, this)
         refresh()
+    }
+
+    /** The project's running CVS commands, branch operations included. */
+    private val commands: CvsOperationActivity get() = CvsOperationActivity.getInstance(project)
+
+    /** Schedules the scan held back by a CVS command, if roots wait for it. */
+    private fun resumeScans() {
+        synchronized(lock) {
+            requestScan(emptyList())
+        }
     }
 
     /**
@@ -188,6 +210,41 @@ class BranchStateService(private val project: Project) : Disposable {
         return Indicator(text, tooltip, shown.status.state)
     }
 
+    /**
+     * The number of files of the working copy [root] on another branch than its root directory, for planning a branch
+     * operation: the cached count when it is current for the root's present state, else the count of the root's
+     * pending scan, waited for up to [timeoutMillis]. The root is walked here only when the service does not know it,
+     * its last scan failed, its scan is held back by a running CVS command or the wait timed out.
+     */
+    fun mixedFiles(root: Path, timeoutMillis: Long = MIXED_WAIT_MILLIS): Int {
+        val path = pathOf(root.toString()) ?: root
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        var cached: RootStatus? = null
+        synchronized(lock) {
+            while (path !in unscanned) {
+                val recomputation = scheduled != null || recomputing
+                if (!recomputation && path !in scanRequested && path !in scanning) {
+                    cached = cache.firstOrNull { it.path == path }?.status
+                    break
+                }
+                // A scan held back by a running CVS command is not waited for: the root is walked here.
+                if (!recomputation && commands.isBusy) break
+                val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+                if (left <= 0) break
+                lockObject.wait(left.coerceAtMost(WAIT_SLICE_MILLIS))
+            }
+        }
+        // A count made for another state than the root's present one says nothing about it.
+        val status = cached
+        if (status != null && status.state == BranchState.read(path)) return status.mixedFiles
+        directCounts.incrementAndGet()
+        return MixedScan.count(path)
+    }
+
+    /** [lock] as the monitor that [mixedFiles] waits on; notified when a recomputation or a root's scan ends. */
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private val lockObject: java.lang.Object get() = lock as java.lang.Object
+
     /** Schedules finding the roots again and recomputing all of them. */
     fun refresh() {
         request(rediscover = true, scanAll = true, paths = emptyList())
@@ -217,7 +274,6 @@ class BranchStateService(private val project: Project) : Disposable {
     private fun request(rediscover: Boolean, scanAll: Boolean, paths: Collection<Path>) {
         if (disposed) return
         synchronized(lock) {
-            generation++
             rediscoverRequested = rediscoverRequested || rediscover
             scanAllRequested = scanAllRequested || scanAll
             changedPaths += paths
@@ -229,12 +285,12 @@ class BranchStateService(private val project: Project) : Disposable {
         }
     }
 
-    /** Schedules a mixed scan of the roots at [roots]. */
+    /** Schedules a mixed scan of the roots at [roots] and of the roots still waiting for one. */
     private fun requestScan(roots: Collection<Path>) {
-        if (disposed || roots.isEmpty()) return
+        if (disposed) return
         synchronized(lock) {
             scanRequested += roots
-            if (scanScheduled == null) {
+            if (scanScheduled == null && scanRequested.isNotEmpty()) {
                 val future = scanExecutor.schedule(::scan, DEBOUNCE_MILLIS, TimeUnit.MILLISECONDS)
                 scanScheduled = future
                 lastScan = future
@@ -249,13 +305,24 @@ class BranchStateService(private val project: Project) : Disposable {
     private fun recompute() {
         val (rediscover, scanAll, paths) = synchronized(lock) {
             scheduled = null
+            recomputing = true
             Triple(rediscoverRequested, scanAllRequested, changedPaths.toList()).also {
                 rediscoverRequested = false
                 scanAllRequested = false
                 changedPaths.clear()
             }
         }
-        if (disposed || project.isDisposed) return
+        try {
+            if (!disposed && !project.isDisposed) recomputeRoots(rediscover, scanAll, paths)
+        } finally {
+            synchronized(lock) {
+                recomputing = false
+                lockObject.notifyAll()
+            }
+        }
+    }
+
+    private fun recomputeRoots(rediscover: Boolean, scanAll: Boolean, paths: List<Path>) {
         try {
             val known = rootPaths
             val discovered = if (rediscover || known == null) discoverRoots() else known
@@ -285,42 +352,77 @@ class BranchStateService(private val project: Project) : Disposable {
     }
 
     /**
-     * Counts the mixed files of the requested roots and publishes each count. A state request made meanwhile stops the
-     * scan, which is then repeated for the roots it did not finish.
+     * Counts the mixed files of the requested roots and publishes each count. A root requested again or whose state
+     * changed meanwhile stops the scan, which is then repeated for the roots it did not finish; a change of another
+     * root does not stop it.
      */
     private fun scan() {
-        val (roots, scanGeneration) = synchronized(lock) {
+        val roots = synchronized(lock) {
             scanScheduled = null
-            (scanRequested.toList() to generation).also { scanRequested.clear() }
+            // Held back during a CVS command: the requested roots wait for the idle listener.
+            if (commands.isBusy) emptyList() else scanRequested.toList().also {
+                scanRequested.clear()
+                scanning += it
+            }
         }
         for ((index, root) in roots.withIndex()) {
             if (disposed || project.isDisposed) return
+            // The count is made for the root's state now; it is published only while that state is still shown.
+            val state = cache.firstOrNull { it.path == root }?.status?.state
+            if (state == null) {
+                finished(root, failed = false)
+                continue
+            }
             val count = try {
                 MixedScan.scan(root) { dir ->
                     onScanDirectory(dir)
-                    if (disposed || generation != scanGeneration) throw ScanStopped()
+                    if (disposed || commands.isBusy || stale(root, state)) throw ScanStopped()
                     watch(dir)
                 }
             } catch (_: ScanStopped) {
-                requestScan(roots.drop(index))
+                requeue(roots.drop(index))
                 return
             } catch (e: Exception) {
                 LOG.warn("Cannot scan the CVS working copy $root for mixed files", e)
+                finished(root, failed = true)
                 continue
             }
-            var stale = false
+            var outdated = false
             update { current ->
-                if (generation != scanGeneration) {
-                    stale = true
+                if (stale(root, state)) {
+                    outdated = true
                     current
                 } else {
                     current.map { if (it.path == root) it.copy(status = RootStatus.of(it.status.state, count)) else it }
                 }
             }
-            if (stale) {
-                requestScan(roots.drop(index))
+            if (outdated) {
+                requeue(roots.drop(index))
                 return
             }
+            finished(root, failed = false)
+        }
+    }
+
+    /** Whether a scan of [root] made for [state] is out of date: the root was requested again or its state changed. */
+    private fun stale(root: Path, state: BranchState): Boolean =
+        synchronized(lock) { root in scanRequested } || cache.firstOrNull { it.path == root }?.status?.state != state
+
+    /** Hands the unfinished [roots] of the running scan back as requested, with no moment where neither holds them. */
+    private fun requeue(roots: List<Path>) {
+        synchronized(lock) {
+            scanning.removeAll(roots.toSet())
+            requestScan(roots)
+            lockObject.notifyAll()
+        }
+    }
+
+    /** Marks [root]'s scan as done, its count current unless it [failed], and wakes [mixedFiles]. */
+    private fun finished(root: Path, failed: Boolean) {
+        synchronized(lock) {
+            scanning.remove(root)
+            if (failed) unscanned.add(root) else unscanned.remove(root)
+            lockObject.notifyAll()
         }
     }
 
@@ -419,6 +521,12 @@ class BranchStateService(private val project: Project) : Disposable {
 
         /** How long changes are collected before the state is recomputed. */
         private const val DEBOUNCE_MILLIS = 300L
+
+        /** How long [mixedFiles] waits for a pending scan before it walks the root itself. */
+        private const val MIXED_WAIT_MILLIS = 60_000L
+
+        /** How long [mixedFiles] waits before it looks at the pending work again, in case a wake-up was missed. */
+        private const val WAIT_SLICE_MILLIS = 100L
 
         /** The administrative files whose change can change a root's state or mixed count. */
         private val STATE_FILES = setOf("Tag", "Entries", "Entries.Log")
