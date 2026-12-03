@@ -270,7 +270,9 @@ class BranchSwitcher internal constructor(
      * operation runs (design decision 21).
      */
     fun start(target: SwitchTarget, roots: List<Path>) {
-        BranchOperations.getInstance(project).queue("${if (target is SwitchTarget.Date) "Updating" else "Switching"} to ${target.text}") { switch(target, roots) }
+        BranchOperations.getInstance(project).queue("${if (target is SwitchTarget.Date) "Updating" else "Switching"} to ${target.text}", cancellable = true) {
+            switch(target, roots)
+        }
     }
 
     /**

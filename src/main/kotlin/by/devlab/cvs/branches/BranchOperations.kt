@@ -11,6 +11,7 @@ import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
+import org.jetbrains.annotations.TestOnly
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -21,6 +22,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 class BranchOperations(private val project: Project) {
 
     private val running = AtomicBoolean()
+
+    /** Whether the last task queued as a branch operation can be cancelled. */
+    @get:TestOnly
+    @Volatile
+    internal var lastCancellable: Boolean = false
+        private set
 
     /** Whether a branch operation is running. */
     val isRunning: Boolean get() = running.get()
@@ -46,8 +53,8 @@ class BranchOperations(private val project: Project) {
      * Runs [operation] in a background task titled [title] as the project's branch operation: held from now until the
      * task ends, also on a failure or cancel. While another one runs, nothing runs and a notification says so.
      */
-    fun queue(title: String, operation: () -> Unit) {
-        if (!queueIfIdle(title, operation)) {
+    fun queue(title: String, cancellable: Boolean = false, operation: () -> Unit) {
+        if (!queueIfIdle(title, cancellable, operation)) {
             val reason = if (isRunning) "A CVS branch operation is already running" else "Another VCS operation is running"
             NotificationGroupManager.getInstance().getNotificationGroup("LibreCVS")
                 .createNotification(title, "$reason; nothing was changed.", NotificationType.WARNING)
@@ -55,11 +62,15 @@ class BranchOperations(private val project: Project) {
         }
     }
 
-    /** Like [queue], but without a notification: false, and nothing run, while another operation runs. */
-    fun queueIfIdle(title: String, operation: () -> Unit): Boolean {
+    /**
+     * Like [queue], but without a notification: false, and nothing run, while another operation runs. A [cancellable]
+     * task shows a cancel button in its progress (cancellable-branch-operations decision 4).
+     */
+    fun queueIfIdle(title: String, cancellable: Boolean = false, operation: () -> Unit): Boolean {
         if (!tryStart()) return false
+        lastCancellable = cancellable
         try {
-            object : Task.Backgroundable(project, title, false) {
+            object : Task.Backgroundable(project, title, cancellable) {
                 // One CVS activity for the whole operation: CVS root discovery does not start between the commands
                 // of a switch or merge over several roots.
                 override fun run(indicator: ProgressIndicator) {

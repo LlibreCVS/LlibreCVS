@@ -84,7 +84,7 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
 
     /** Merges in a background task as the project's branch operation (decision 11). */
     fun start(source: SwitchTarget, roots: List<Path>) {
-        BranchOperations.getInstance(project).queue("Merging ${source.text}") { merge(source, roots) }
+        BranchOperations.getInstance(project).queue("Merging ${source.text}", cancellable = true) { merge(source, roots) }
     }
 
     /** What merging one root did: the CVS [error], or null, and the files left with [conflicts]. */
