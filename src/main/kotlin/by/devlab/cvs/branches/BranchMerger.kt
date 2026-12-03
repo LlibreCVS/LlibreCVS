@@ -112,7 +112,7 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
         }
         val report = BranchReport(
             "Merge ${source.text} into current", merged, skipped, conflicts.names, failed, switchedLabel = "Merged", notes = notes,
-            conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary, cancelled = cancelled,
+            conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary, cancelled = cancelled, replaced = conflicts.replaced,
         )
         CvsRunner.notify(project, report)
         return report
@@ -209,7 +209,7 @@ class BranchMerger(private val project: Project, private val prompts: BranchProm
             // Also after a cancel, which may have merged part of the files (cancellable-branch-operations decision 6).
             CvsRunner.refresh(project, root)
         }
-        return RootResult(error, Conflicts.of(updated) { file -> "${BranchSwitcher.rootName(root)}/${relativeReported(root, file)}" }, blocked)
+        return RootResult(error, Conflicts.of(updated, binaryReplaced = true) { file -> "${BranchSwitcher.rootName(root)}/${relativeReported(root, file)}" }, blocked)
     }
 
     /** The files of [snapshot] (below [root]) that exist as local files without a `CVS/Entries` entry, sorted. */

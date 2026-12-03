@@ -23,21 +23,41 @@ import java.nio.file.Path
 
 /**
  * The files an update left with conflicts (notification-actions decisions 6, 12): their report [names]
- * (`<root>/<path>`), their absolute [files] and the [binary] ones of them, which CVS merged as binary files.
+ * (`<root>/<path>`), their absolute [files] and the [binary] ones of them, which CVS merged as binary files. For a
+ * merge the binary files are [replaced] instead of named as conflicts (binary-merge-report): `<root>/<path> (yours:
+ * .#<file>.<revision>)`; they stay in [files] and [binary], so Resolve Conflicts is offered for them.
  */
 internal data class Conflicts(
     val names: List<String> = emptyList(),
     val files: List<Path> = emptyList(),
     val binary: List<Path> = emptyList(),
+    val replaced: List<String> = emptyList(),
 ) {
-    operator fun plus(other: Conflicts) = Conflicts(names + other.names, files + other.files, binary + other.binary)
+    operator fun plus(other: Conflicts) =
+        Conflicts(names + other.names, files + other.files, binary + other.binary, replaced + other.replaced)
+
+    /** Whether the update left any file to check: a conflict or a replaced binary file. */
+    val any: Boolean get() = names.isNotEmpty() || replaced.isNotEmpty()
 
     companion object {
-        /** The text and binary conflicts of [updated], sorted by the path CVS reported, each named by [name]. */
-        fun of(updated: UpdatedFiles, name: (String) -> String): Conflicts {
+        /**
+         * The text and binary conflicts of [updated], sorted by the path CVS reported, each named by [name]. With
+         * [binaryReplaced] (a join: cvs 1.11 replaces a binary file and keeps the working one as `.#<file>.<revision>`,
+         * also when only one side changed it) the binary files are [replaced], not named as conflicts.
+         */
+        fun of(updated: UpdatedFiles, binaryReplaced: Boolean = false, name: (String) -> String): Conflicts {
             val binary = updated.getGroupById(CvsUpdatePolicy.BINARY_MERGED_ID)?.files.orEmpty().toSet()
             val reported = (updated.getGroupById(FileGroup.MERGED_WITH_CONFLICT_ID)?.files.orEmpty() + binary).sorted()
-            return Conflicts(reported.map(name), reported.mapNotNull(::absolute), reported.filter { it in binary }.mapNotNull(::absolute))
+            val named = if (binaryReplaced) reported.filter { it !in binary } else reported
+            val replaced = if (binaryReplaced) reported.filter { it in binary }.map { "${name(it)}${backup(it)}" } else emptyList()
+            return Conflicts(named.map(name), reported.mapNotNull(::absolute), reported.filter { it in binary }.mapNotNull(::absolute), replaced)
+        }
+
+        /** ` (yours: .#<file>.<revision>)` with the file's `CVS/Entries` revision, the name cvs 1.11 gives the backup. */
+        private fun backup(file: String): String {
+            val path = absolute(file) ?: return ""
+            val revision = entryRevision(path) ?: return ""
+            return " (yours: .#${path.fileName}.$revision)"
         }
 
         private fun absolute(file: String): Path? = try {
@@ -92,7 +112,8 @@ internal const val UNFINISHED_MERGE = "unfinished merge of"
  * What an action over the roots did, for its one notification (design decision 9): the roots switched (or given the
  * branch), the roots skipped with the reason, the files left with conflicts and the roots that failed with the error.
  * [conflictFiles] are the conflicting files as absolute paths, [binaryConflictFiles] those of them CVS merged as binary
- * files, and [backToTrunk] the roots an update to a date updated (notification-actions decisions 2, 6, 12).
+ * files, [backToTrunk] the roots an update to a date updated (notification-actions decisions 2, 6, 12) and [replaced]
+ * the binary files a merge replaced, with their backups (binary-merge-report).
  */
 data class BranchReport(
     val title: String,
@@ -106,6 +127,7 @@ data class BranchReport(
     val binaryConflictFiles: List<Path> = emptyList(),
     val backToTrunk: List<Path> = emptyList(),
     val cancelled: List<Pair<String, String>> = emptyList(),
+    val replaced: List<String> = emptyList(),
 ) {
     /** The next steps the notification offers, in this order (notification-actions decisions 6, 11). */
     val actions: List<ReportAction>
@@ -117,7 +139,7 @@ data class BranchReport(
 
     /**
      * One line per kind: `Switched: a, b`, the notes, `Cancelled: a: may be partly switched…`, `Skipped: b: already on
-     * X`, `Conflicts: a/f`, `Failed: a: error`.
+     * X`, `Conflicts: a/f`, the replaced binary files, `Failed: a: error`.
      */
     fun text(): String = buildList {
         if (switched.isNotEmpty()) add("$switchedLabel: ${switched.joinToString(", ")}")
@@ -125,12 +147,16 @@ data class BranchReport(
         if (cancelled.isNotEmpty()) add("Cancelled: ${cancelled.joinToString("; ") { (root, text) -> "$root: $text" }}")
         if (skipped.isNotEmpty()) add("Skipped: ${skipped.joinToString("; ") { (root, reason) -> "$root: $reason" }}")
         if (conflicts.isNotEmpty()) add("Conflicts: ${conflicts.joinToString(", ")}")
+        if (replaced.isNotEmpty()) add("$REPLACED: ${replaced.joinToString(", ")}")
         if (failed.isNotEmpty()) add("Failed: ${failed.joinToString("; ") { (root, error) -> "$root: $error" }}")
     }.joinToString("\n")
 
     companion object {
         /** The skip reason of a root a cancelled operation did not reach (cancellable-branch-operations decision 9). */
         const val CANCELLED = "cancelled"
+
+        /** The start of the report line of the binary files a merge replaced (binary-merge-report). */
+        const val REPLACED = "Binary files replaced by the merged revision, check them"
     }
 }
 

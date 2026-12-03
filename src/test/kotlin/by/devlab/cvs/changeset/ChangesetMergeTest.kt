@@ -10,6 +10,7 @@ import by.devlab.cvs.branches.BranchReport
 import by.devlab.cvs.branches.CancellingIndicator
 import by.devlab.cvs.branches.BranchState
 import by.devlab.cvs.branches.LocalChanges
+import by.devlab.cvs.branches.ReportAction
 import by.devlab.cvs.branches.TestPrompts
 import by.devlab.cvs.branches.runCancellable
 import by.devlab.cvs.changeset.ChangesetJoins.Direction
@@ -318,6 +319,18 @@ class ChangesetMergeTest {
         assertArrayEquals(before, Files.readAllBytes(root.resolve(BIN)))
         assertEquals("-kb", session.keywordSubstitution(root.resolve(BIN)))
         assertTrue(report.failed.isEmpty(), report.text())
+        replacedBinaryFileInAChangesetUndo(root, report)
+    }
+
+    /** Scenario "Replaced binary file in a changeset undo": the binary file is replaced, not a conflict. */
+    private fun replacedBinaryFileInAChangesetUndo(root: Path, report: BranchReport) {
+        val backup = ".#$BIN.${session.revision(root.resolve(BIN))}"
+        assertArrayEquals(byteArrayOf(0, 1, 9, 3, 4), Files.readAllBytes(root.resolve(backup)))
+        assertEquals(emptyList<String>(), report.conflicts, report.text())
+        assertEquals(listOf("${root.fileName}/$BIN (yours: $backup)"), report.replaced)
+        assertTrue(report.text().contains("${BranchReport.REPLACED}: ${root.fileName}/$BIN (yours: $backup)"), report.text())
+        val binaryPath = root.resolve(BIN).toAbsolutePath().normalize()
+        assertEquals(listOf(ReportAction.ResolveConflicts(listOf(binaryPath), listOf(binaryPath))), report.actions)
     }
 
     @Test

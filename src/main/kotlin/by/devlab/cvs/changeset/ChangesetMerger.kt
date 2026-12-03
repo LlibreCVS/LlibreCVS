@@ -162,7 +162,7 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
         val report = BranchReport(
             title(changeset, direction), merged, skipped, conflicts.names, failed,
             switchedLabel = if (direction == Direction.MERGE) "Merged" else "Undone", notes = notes,
-            conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary, cancelled = cancelled,
+            conflictFiles = conflicts.files, binaryConflictFiles = conflicts.binary, cancelled = cancelled, replaced = conflicts.replaced,
         )
         CvsRunner.notify(project, report)
         return report
@@ -220,13 +220,13 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
                 failedFiles += step.name to error
                 continue
             }
-            val fileConflicts = Conflicts.of(updated) { step.name }
+            val fileConflicts = Conflicts.of(updated, binaryReplaced = true) { step.name }
             conflicts += fileConflicts
             val after = entry(step.file)
             val toHead = before != null && after != null && before.revision != after.revision &&
                 !isAddedOrRemoved(before) && !isAddedOrRemoved(after)
             if (toHead) headUpdated += step.name
-            val changed = fileConflicts.names.isNotEmpty() ||
+            val changed = fileConflicts.any ||
                 (after != null && (after.isResultOfMerge || isAddedOrRemoved(after) || after.isConflict))
             // A root counts as merged only when one of its files changed: by the join, or by coming to its head.
             if (changed || toHead) applied = true

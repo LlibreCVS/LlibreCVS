@@ -397,9 +397,15 @@ class MergeBranchesTest {
         assertArrayEquals(byteArrayOf(0, 1, 9, 3, 4), Files.readAllBytes(a.resolve(BIN)))
         assertEquals("-kb", session.keywordSubstitution(a.resolve(BIN)))
         assertEquals(listOf(module(a)), report!!.switched)
-        // cvs 1.11 answers a binary join with "Merged" even when the copy was clean, so OpenCVS lists it as a binary
-        // file to merge; only the crash and the content are checked here.
         assertTrue(report.failed.isEmpty(), report.text())
+        // cvs 1.11 replaces a binary file and keeps the old one as .#<file>.<rev> whether or not both sides changed it.
+        val backup = ".#$BIN.${session.revision(a.resolve(BIN))}"
+        assertArrayEquals(byteArrayOf(0, 1, 2, 3, 4), Files.readAllBytes(a.resolve(backup)))
+        assertEquals(emptyList<String>(), report.conflicts, report.text())
+        assertEquals(listOf("${module(a)}/$BIN (yours: $backup)"), report.replaced)
+        assertTrue(report.text().contains("${BranchReport.REPLACED}: ${module(a)}/$BIN (yours: $backup)"), report.text())
+        val binaryPath = a.resolve(BIN).toAbsolutePath().normalize()
+        assertEquals(listOf(ReportAction.ResolveConflicts(listOf(binaryPath), listOf(binaryPath))), report.actions)
     }
 
     // Review focus: javacvs would overwrite the local file; cvs 1.11 refuses ("move away new.txt; it is in the way").

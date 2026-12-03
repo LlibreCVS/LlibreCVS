@@ -96,7 +96,7 @@ internal object CvsRunner {
     private fun show(project: Project, report: BranchReport) {
         val type = when {
             report.failed.isNotEmpty() -> NotificationType.ERROR
-            report.cancelled.isNotEmpty() || report.conflicts.isNotEmpty() ||
+            report.cancelled.isNotEmpty() || report.conflicts.isNotEmpty() || report.replaced.isNotEmpty() ||
                 report.skipped.any { (_, reason) -> reason == BranchReport.CANCELLED } -> NotificationType.WARNING
             else -> NotificationType.INFORMATION
         }
