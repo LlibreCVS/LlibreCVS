@@ -123,7 +123,8 @@ public class CvsConfigurationsListEditor extends DialogWrapper implements DataPr
 
   private JComponent createListPanel() {
     // LibreCVS upstream-patch: a plain DumbAwareAction added with addExtraAction(AnAction); DumbAwareActionButton and
-    // addExtraAction(AnActionButton) are scheduled for removal. Same icon, enablement and shortcut.
+    // addExtraAction(AnActionButton) are scheduled for removal. Same icon, enablement and shortcut (bound to the list with
+    // the public registerCustomShortcutSet; AnAction.setShortcutSet is internal API).
     final AnAction duplicateButton =
       new DumbAwareAction(CvsBundle.messagePointer("action.name.copy"), PlatformIcons.COPY_ICON) {
 
@@ -142,8 +143,8 @@ public class CvsConfigurationsListEditor extends DialogWrapper implements DataPr
           copySelectedConfiguration();
         }
       };
-    duplicateButton.setShortcutSet(new CustomShortcutSet(
-      KeyStroke.getKeyStroke(KeyEvent.VK_D, SystemInfo.isMac ? KeyEvent.META_MASK : KeyEvent.CTRL_MASK)));
+    duplicateButton.registerCustomShortcutSet(new CustomShortcutSet(
+      KeyStroke.getKeyStroke(KeyEvent.VK_D, SystemInfo.isMac ? KeyEvent.META_MASK : KeyEvent.CTRL_MASK)), myList);
     final ToolbarDecorator decorator = ToolbarDecorator.createDecorator(myList).setAddAction(new AnActionButtonRunnable() {
       @Override
       public void run(AnActionButton anActionButton) {
