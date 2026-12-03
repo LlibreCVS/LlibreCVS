@@ -63,7 +63,8 @@ public class CvsConfiguration implements PersistentStateComponent<CvsConfigurati
 
 
   public static CvsConfiguration getInstance(Project project) {
-    return ServiceManager.getService(project, CvsConfiguration.class);
+    // LibreCVS upstream-patch: project.getService; ServiceManager is deprecated.
+    return project.getService(CvsConfiguration.class);
   }
 
   public static VcsShowConfirmationOption.Value convertToEnumValue(boolean value, boolean onOk) {

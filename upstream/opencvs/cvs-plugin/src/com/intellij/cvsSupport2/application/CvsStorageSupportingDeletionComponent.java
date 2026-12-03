@@ -7,7 +7,6 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.command.CommandEvent;
 import com.intellij.openapi.command.CommandListener;
-import com.intellij.openapi.components.ServiceManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
@@ -43,7 +42,8 @@ public class CvsStorageSupportingDeletionComponent implements VirtualFileListene
 
   @NotNull
   public static CvsStorageSupportingDeletionComponent getInstance(@NotNull Project project) {
-    return ServiceManager.getService(project, CvsStorageSupportingDeletionComponent.class);
+    // LibreCVS upstream-patch: project.getService; ServiceManager is deprecated.
+    return project.getService(CvsStorageSupportingDeletionComponent.class);
   }
 
   public void activate() {

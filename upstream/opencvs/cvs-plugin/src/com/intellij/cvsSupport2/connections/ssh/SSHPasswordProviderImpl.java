@@ -17,7 +17,7 @@ package com.intellij.cvsSupport2.connections.ssh;
 
 import com.intellij.openapi.components.PersistentStateComponent;
 import com.intellij.openapi.components.RoamingType;
-import com.intellij.openapi.components.ServiceManager;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
 import java.util.HashMap;
@@ -53,7 +53,8 @@ public class SSHPasswordProviderImpl implements PersistentStateComponent<Element
   @NonNls private static final String PASSWORD_ATTR = "PASSWORD";
 
   public static SSHPasswordProviderImpl getInstance() {
-    return ServiceManager.getService(SSHPasswordProviderImpl.class);
+    // LibreCVS upstream-patch: the application's getService; ServiceManager is deprecated.
+    return ApplicationManager.getApplication().getService(SSHPasswordProviderImpl.class);
   }
 
   @Override

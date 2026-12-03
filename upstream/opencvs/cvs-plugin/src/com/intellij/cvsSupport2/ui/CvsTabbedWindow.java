@@ -12,7 +12,6 @@ import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.components.ServiceManager;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.EditorSettings;
@@ -91,7 +90,8 @@ public class CvsTabbedWindow implements Disposable {
   }
 
   public static CvsTabbedWindow getInstance(Project project) {
-    return ServiceManager.getService(project, CvsTabbedWindow.class);
+    // LibreCVS upstream-patch: project.getService; ServiceManager is deprecated.
+    return project.getService(CvsTabbedWindow.class);
   }
 
   public interface DeactivateListener {

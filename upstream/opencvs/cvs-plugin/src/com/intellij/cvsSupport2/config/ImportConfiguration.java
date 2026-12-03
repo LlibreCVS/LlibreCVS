@@ -4,7 +4,7 @@ package com.intellij.cvsSupport2.config;
 import com.intellij.cvsSupport2.ui.experts.importToCvs.FileExtension;
 import com.intellij.openapi.components.PersistentStateComponent;
 import com.intellij.openapi.components.RoamingType;
-import com.intellij.openapi.components.ServiceManager;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
 import com.intellij.openapi.util.DefaultJDOMExternalizer;
@@ -31,7 +31,8 @@ public class ImportConfiguration extends AbstractConfiguration implements Persis
   public boolean MAKE_NEW_FILES_READ_ONLY = false;
 
   public static ImportConfiguration getInstance(){
-    return ServiceManager.getService(ImportConfiguration.class);
+    // LibreCVS upstream-patch: the application's getService; ServiceManager is deprecated.
+    return ApplicationManager.getApplication().getService(ImportConfiguration.class);
   }
 
   public ImportConfiguration() {
