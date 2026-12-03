@@ -17,6 +17,7 @@ import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.junit5.fixture.tempPathFixture
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -39,6 +40,7 @@ class ChangesetMergeTest {
         const val ONE = "one.txt"
         const val TWO = "dir/two.txt"
         const val BIN = "data.bin"
+        const val NEW = "new.txt"
 
         /** Longer than a CVS date's resolution (one second), so that commits fall in different seconds. */
         const val PAUSE = 2_100L
@@ -175,7 +177,46 @@ class ChangesetMergeTest {
         assertTrue(header.startsWith("\$Header: ") && header.contains(session.revision(a.resolve(ONE))), header)
     }
 
+    @Test
+    @DisplayName("Added file merged; Removed file merged")
+    fun addedFileMergedRemovedFileMerged() {
+        val module = module("addremove")
+        session.branch(module, "BR_FIX")
+        val a = copy(module, "addremove-a")
+        session.updateWith(project.get(), a, UpdateOptions(branch = "BR_FIX"))
+        val trunk = copy(module, "addremove-trunk")
+        addAndRemove(trunk, "the changeset")
+        refreshed(project.get())
+
+        val report = merger().run(changeset(trunk, "the changeset"), Direction.MERGE, listOf(a))!!
+
+        println(report.text())
+        assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty(), report.text())
+        assertEquals("new\n", text(a, NEW))
+        assertEquals("0", session.revision(a.resolve(NEW)), "scheduled for addition")
+        assertFalse(Files.exists(a.resolve(ONE)))
+        assertTrue(session.revision(a.resolve(ONE)).startsWith("-"), "scheduled for removal")
+    }
+
     // --- Undo reverses exactly the changeset's changes ---
+
+    // Review focus 5: the removed file had no entry before its undo, so it gets no keyword option.
+    @Test
+    @DisplayName("Added file undone; Removed file undone")
+    fun addedFileUndoneRemovedFileUndone() {
+        val root = root("undoadd")
+        addAndRemove(root, "the changeset")
+
+        val report = merger().run(changeset(root, "the changeset"), Direction.UNDO, listOf(root))!!
+
+        println(report.text())
+        assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty(), report.text())
+        assertFalse(Files.exists(root.resolve(NEW)))
+        assertTrue(session.revision(root.resolve(NEW)).startsWith("-"), "scheduled for removal")
+        assertEquals("one\n", text(root, ONE))
+        assertEquals("0", session.revision(root.resolve(ONE)), "scheduled for addition")
+        assertEquals("", session.keywordSubstitution(root.resolve(ONE)), "no keyword option")
+    }
 
     @Test
     @DisplayName("Changed file undone with a later edit kept")
@@ -296,6 +337,18 @@ class ChangesetMergeTest {
     private fun edit(root: Path, file: String, content: String, message: String) {
         TestData.edit(root.resolve(file), content.toByteArray())
         session.commit(project.get(), listOf(root.resolve(file)), message)
+    }
+
+    /**
+     * Commits, as one changeset with [message], [NEW] added (`new\n`) and [ONE] removed in [root] (a file of the root
+     * folder: the commit prunes an emptied subfolder).
+     */
+    private fun addAndRemove(root: Path, message: String) {
+        TestData.write(root.resolve(NEW), "new\n".toByteArray())
+        BranchFixtures.virtualFile(root).refresh(false, true)
+        session.add(project.get(), root.resolve(NEW))
+        session.commit(project.get(), listOf(root.resolve(NEW)), message)
+        session.removeAndCommit(project.get(), root.resolve(ONE), message)
     }
 
     private fun changeset(root: Path, message: String): CvsChangeList =
