@@ -7,6 +7,8 @@ import by.devlab.cvs.branches.BranchFixtures.mapToCvs
 import by.devlab.cvs.branches.BranchFixtures.refreshed
 import by.devlab.cvs.branches.BranchFixtures.virtualFile
 import by.devlab.cvs.branches.BranchFixtures.workingCopy
+import com.intellij.cvsSupport2.cvsoperations.common.FindAllRootsHelper
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.junit5.fixture.tempPathFixture
@@ -18,6 +20,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -189,6 +192,56 @@ class BranchStateRefreshTest {
         service.awaitRefresh()
 
         assertEquals("trunk *", checkNotNull(service.indicator(null)).text)
+    }
+
+    @Test
+    @DisplayName("Operation sees a change the IDE missed")
+    fun operationSeesAChangeTheIdeMissed() {
+        val root = workingCopy(temp.get(), "wc")
+        val a = subdirectory(root, "a")
+        mapToCvs(project.get(), root)
+        val service = refreshed(project.get())
+        val path = service.roots().single().path
+        assertEquals(0, service.mixedFiles(path))
+
+        changeOnDiskOnly(a)
+
+        assertEquals(1, service.mixedFiles(path))
+    }
+
+    @Test
+    @DisplayName("Operation does not reread unchanged directories")
+    fun operationDoesNotRereadUnchangedDirectories() {
+        val root = workingCopy(temp.get(), "wc")
+        val a = subdirectory(root, "a")
+        subdirectory(root, "b")
+        mapToCvs(project.get(), root)
+        val service = refreshed(project.get())
+        val path = service.roots().single().path
+        changeOnDiskOnly(a)
+        val reads = Collections.synchronizedList(ArrayList<Path>())
+        val disposable = Disposer.newDisposable()
+
+        try {
+            FindAllRootsHelper.setAdminReadListenerForTests({ reads.add(it.toRealPath()) }, disposable)
+            service.mixedFiles(path)
+        } finally {
+            Disposer.dispose(disposable)
+        }
+
+        assertTrue(a.resolve("CVS/Entries").toRealPath() in reads, "CVS/Entries of a was not read again")
+        assertEquals(emptyList<Path>(), reads.filter { !it.startsWith(a.toRealPath()) })
+    }
+
+    /**
+     * Puts a file of [dir] on branch `BR_RELEASE` in its CVS/Entries on disk, with a later modification time, without
+     * the IDE seeing the change.
+     */
+    private fun changeOnDiskOnly(dir: Path) {
+        val entries = dir.resolve("CVS/Entries")
+        val before = Files.getLastModifiedTime(entries)
+        FakeWorkingCopy.fileEntry(dir, "a.txt", "TBR_RELEASE")
+        Files.setLastModifiedTime(entries, FileTime.fromMillis(before.toMillis() + 2_000))
     }
 
     /** A subdirectory [name] of the working copy [parent] that [parent] tracks. */
