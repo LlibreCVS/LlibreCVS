@@ -71,17 +71,8 @@ class RepositoryTagsLoadTest {
 
         val changeset = changeset(copy, "edit of three files")
 
+        // So nothing is shown for the root either (scenario "Nothing shown before the tags are loaded").
         assertEquals(0, tags.loadCount)
-        assertEquals("", tags.rowText(changeset))
-    }
-
-    @Test
-    @DisplayName("Nothing shown before the tags are loaded")
-    fun nothingShownBeforeTheTagsAreLoaded() {
-        val copy = taggedModule("tags-before")
-
-        val changeset = changeset(copy, "edit of three files")
-
         assertEquals("", tags.rowText(changeset))
         assertFalse(changeset.fileRevisions.any { tags.isUntagged(changeset, it) }, "${changeset.fileRevisions}")
     }
@@ -103,6 +94,18 @@ class RepositoryTagsLoadTest {
         assertNull(tags.index(root))
         assertEquals("", tags.rowText(changeset))
         assertEquals(0, dialogs.get())
+    }
+
+    @Test
+    @DisplayName("A failed tag read keeps the tags loaded before")
+    fun failedReadKeepsTheTagsLoadedBefore() {
+        val copy = taggedModule("tags-kept")
+        val changeset = changeset(copy, "edit of three files")
+        tags.reload(changeset.environment, "tags-kept").get(60, TimeUnit.SECONDS)
+
+        tags.reload(changeset.environment, "no-such-module").get(60, TimeUnit.SECONDS)
+
+        assertEquals("GONE, TEST · 1 untagged", tags.rowText(changeset))
     }
 
     /**

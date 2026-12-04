@@ -18,9 +18,12 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.vcsUtil.VcsUtil
 import java.awt.Component
+import java.awt.Font
+import java.awt.FontMetrics
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.RenderingHints
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.Icon
 import javax.swing.JLabel
 
@@ -39,7 +42,7 @@ class TagRowDecorator(private val project: Project) : CommittedChangeListDecorat
     /** An icon that paints [text]. */
     class TextIcon(val text: String) : Icon {
         private val font = UIUtil.getTreeFont()
-        private val metrics = JLabel().getFontMetrics(font)
+        private val metrics = metrics(font)
 
         override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
             val g2 = g.create() as Graphics2D
@@ -61,6 +64,13 @@ class TagRowDecorator(private val project: Project) : CommittedChangeListDecorat
     companion object {
         private val GAP get() = JBUI.scale(4)
 
+        /** The metrics of the tree font, kept while the font stays the same: a row is decorated on every repaint. */
+        @Volatile
+        private var cachedMetrics: FontMetrics? = null
+
+        private fun metrics(font: Font): FontMetrics =
+            cachedMetrics?.takeIf { it.font == font } ?: JLabel().getFontMetrics(font).also { cachedMetrics = it }
+
         /**
          * What the CVS provider gives a Repository panel (design decisions 7, 11, 17a): the row decorator, repainted
          * whenever tags change, and a tag read for the panel's [location] (for every CVS root of the project when it
@@ -73,14 +83,17 @@ class TagRowDecorator(private val project: Project) : CommittedChangeListDecorat
             val roots = locations.map { it.environment.cvsRootAsString }
             val decorator = TagRowDecorator(project)
             val listening = Disposer.newDisposable("LibreCVS Repository tags panel")
+            val closed = AtomicBoolean()
             Disposer.register(tags, listening)
             tags.addListener(listening) {
-                ApplicationManager.getApplication().invokeLater({ manager.repaintTree() }, ModalityState.any())
+                // Not after the panel is gone: a repaint queued before its dispose is dropped.
+                ApplicationManager.getApplication().invokeLater({ manager.repaintTree() }, ModalityState.any()) { closed.get() }
             }
             manager.install(decorator)
             roots.forEach(tags::panelOpened)
             locations.filterNot { it.environment.isOffline }.forEach { tags.reload(it.environment, it.moduleName) }
             return VcsCommittedViewAuxiliary(emptyList(), {
+                closed.set(true)
                 manager.remove(decorator)
                 Disposer.dispose(listening)
                 roots.forEach(tags::panelClosed)

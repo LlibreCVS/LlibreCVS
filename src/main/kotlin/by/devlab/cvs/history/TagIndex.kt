@@ -8,14 +8,24 @@ import com.intellij.cvsSupport2.changeBrowser.CvsChangeList.FileRevision
  *
  * An immutable snapshot: the view reads it on the EDT while a background load or a tagging builds the next one, so
  * every change returns a new index and never touches this one.
+ *
+ * [modules] are the module paths whose tags were read (null: every path, as for an index built at once); a file outside
+ * them is never untagged, so that the commits of a module still being read, or whose read failed, never look untagged
+ * while another module of the same root is loaded (design decision 12).
  */
-class TagIndex private constructor(private val tags: Map<String, Map<String, List<String>>>) {
+class TagIndex private constructor(
+    private val tags: Map<String, Map<String, List<String>>>,
+    private val modules: Set<String>?,
+) {
 
     /** The shown tags of [path] at exactly [revision], sorted by name; empty when it carries none. */
     fun tagsOf(path: String, revision: String): List<String> = tags[path]?.get(revision).orEmpty()
 
     /** Whether the file revision carries no shown tag; a removal is never untagged (design decision 13). */
-    fun isUntagged(path: String, revision: String, removal: Boolean): Boolean = !removal && tagsOf(path, revision).isEmpty()
+    fun isUntagged(path: String, revision: String, removal: Boolean): Boolean =
+        !removal && covers(path) && tagsOf(path, revision).isEmpty()
+
+    private fun covers(path: String): Boolean = modules == null || modules.any { path.startsWith(prefix(it)) }
 
     /**
      * The text a commit row shows for the commit's [files] (design decisions 2-5): the union of their tags sorted by
@@ -41,7 +51,7 @@ class TagIndex private constructor(private val tags: Map<String, Map<String, Lis
             revisions[head] = (revisions[head].orEmpty() + tag).sorted()
             result[path] = revisions.filterValues { it.isNotEmpty() }
         }
-        return TagIndex(result)
+        return TagIndex(result, modules)
     }
 
     /**
@@ -53,12 +63,17 @@ class TagIndex private constructor(private val tags: Map<String, Map<String, Lis
 
     /** This index with the paths of [module] replaced by those of [loaded] (a new load of that module). */
     fun replacing(module: String, loaded: TagIndex): TagIndex {
-        val prefix = module.trim('/') + "/"
-        return TagIndex(tags.filterKeys { !it.startsWith(prefix) } + loaded.tags)
+        val prefix = prefix(module)
+        // The repository root as the module covers every path.
+        val covered = if (prefix == "/" || modules == null) null else modules + module
+        return TagIndex(tags.filterKeys { !it.startsWith(prefix) } + loaded.tags, covered)
     }
 
     companion object {
-        val EMPTY = TagIndex(emptyMap())
+        /** No tags and no module read. */
+        val EMPTY = TagIndex(emptyMap(), emptySet())
+
+        private fun prefix(module: String): String = module.trim('/').let { if (it == ".") "" else it } + "/"
 
         /** An index from the symbolic names of each file ([path] → (tag, revision) pairs), hidden tags dropped. */
         fun build(names: Map<String, List<Pair<String, String>>>): TagIndex =
@@ -68,6 +83,7 @@ class TagIndex private constructor(private val tags: Map<String, Map<String, Lis
                         .groupBy({ it.second }, { it.first })
                         .mapValues { (_, tags) -> tags.distinct().sorted() }
                 }.filterValues { it.isNotEmpty() },
+                null,
             )
 
         /**
