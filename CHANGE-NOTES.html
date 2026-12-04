@@ -1,3 +1,19 @@
+<h2>1.0.10</h2>
+<p>Released 2026-12-04.</p>
+<h3>Cancelling a login</h3>
+<ul>
+<li><b>A cancel during the pserver login ends the operation at once.</b> When the server accepted the connection but did not answer the login, a cancel in the progress (or closing the project) used to wait up to the connection timeout, five minutes by default. A branch list load, update, switch or checkout that is still logging in now stops within about a second and is reported as cancelled, not as an error.</li>
+<li>Without a cancel the login still waits up to the connection timeout, and a slow answer is accepted as before.</li>
+</ul>
+<h3>Turning CVS off and on again</h3>
+<ul>
+<li><b>No IDE error when CVS is activated again in a project.</b> Removing the project's last CVS mapping and adding one again in the same session no longer reports an error, and CVS file tracking (adding and removing files in CVS automatically) keeps working without reopening the project.</li>
+</ul>
+<h3>Cancelling Shelve and Switch</h3>
+<ul>
+<li><b>A cancel while the edits are shelved leaves no stray shelf.</b> The shelves of <b>Shelve and Switch</b> or <b>Shelve and Update</b> already written are taken off the shelf, since the edits are still in the working copy. If a shelved file changed in the meantime, that shelf stays and the notification names it to unshelve.</li>
+<li><b>A cancel after the edits were shelved still says where they are.</b> The edits are unshelved back, and the notification names every shelf and whether it was restored.</li>
+</ul>
 <h2>1.0.9</h2>
 <p>Released 2026-12-04.</p>
 <h3>Tags in the Repository tab</h3>
