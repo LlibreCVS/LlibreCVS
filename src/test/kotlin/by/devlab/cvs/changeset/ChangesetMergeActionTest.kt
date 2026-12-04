@@ -41,54 +41,43 @@ class ChangesetMergeActionTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
     @Test
-    @DisplayName("Merge and Undo enabled for a trunk changeset")
-    fun mergeAndUndoEnabledForATrunkChangeset() {
-        val root = root("enabled")
-        edit(root, "one, changeset\n", "the changeset")
-
-        assertEquals(listOf(true, true), enabled(changeset(root, "the changeset")))
-    }
-
-    @Test
-    @DisplayName("Merge and Undo enabled for a branch changeset")
-    fun mergeAndUndoEnabledForABranchChangeset() {
-        val root = root("branch-cs")
+    @DisplayName(
+        "Merge and Undo enabled for a trunk changeset; Merge and Undo enabled for a branch changeset; " +
+            "Merge and Undo disabled for two changesets; Merge and Undo disabled during a branch operation"
+    )
+    fun mergeAndUndoEnablement() {
+        val root = root("enablement")
         val module = root.fileName.toString()
+        edit(root, "one, first\n", "first edit")
+        edit(root, "one, second\n", "second edit")
         session.branch(module, "BR")
         val branch = session.checkout("alice", module, session.newDirectory("$module-br"), tag = "BR")
         session.mapToCvs(project.get(), branch)
         edit(branch, "one on the branch\n", "branch edit")
+        val first = changeset(root, "first edit")
 
-        assertEquals(listOf(true, true), enabled(changeset(branch, "branch edit")))
-    }
-
-    @Test
-    @DisplayName("Merge and Undo disabled for two changesets")
-    fun mergeAndUndoDisabledForTwoChangesets() {
-        val root = root("two")
-        edit(root, "one, first\n", "first edit")
-        edit(root, "one, second\n", "second edit")
-
-        assertEquals(listOf(false, false), enabled(changeset(root, "first edit"), changeset(root, "second edit")))
-    }
-
-    @Test
-    @DisplayName("Merge and Undo disabled during a branch operation")
-    fun mergeAndUndoDisabledDuringABranchOperation() {
-        val root = root("running")
-        edit(root, "one, changeset\n", "the changeset")
-        val changeset = changeset(root, "the changeset")
-        val operations = BranchOperations.getInstance(project.get())
-        check(operations.tryStart()) { "another branch operation runs" }
-        try {
-            assertEquals(listOf(false, false), enabled(changeset))
-        } finally {
-            operations.finish()
+        scenario("Merge and Undo enabled for a trunk changeset") {
+            assertEquals(listOf(true, true), enabled(first))
+        }
+        scenario("Merge and Undo enabled for a branch changeset") {
+            assertEquals(listOf(true, true), enabled(changeset(branch, "branch edit")))
+        }
+        scenario("Merge and Undo disabled for two changesets") {
+            assertEquals(listOf(false, false), enabled(first, changeset(root, "second edit")))
+        }
+        scenario("Merge and Undo disabled during a branch operation") {
+            val operations = BranchOperations.getInstance(project.get())
+            check(operations.tryStart()) { "another branch operation runs" }
+            try {
+                assertEquals(listOf(false, false), enabled(first))
+            } finally {
+                operations.finish()
+            }
         }
     }
 
     @Test
-    @DisplayName("Merge and Undo follow Update to This Changeset in the Repository view")
+    @DisplayName("Merge and Undo follow Update to This Changeset")
     fun mergeAndUndoFollowUpdateToThisChangeset() {
         val manager = ActionManager.getInstance()
         assertEquals(MergeChangesetAction::class.java, manager.getAction("LibreCVS.MergeChangeset")?.javaClass)
@@ -133,4 +122,13 @@ class ChangesetMergeActionTest {
         .add(CommonDataKeys.PROJECT, project.get())
         .add(VcsDataKeys.CHANGE_LISTS, arrayOf(*changesets))
         .build()
+
+    /** Runs the checks of [name], naming that scenario in any failure (test-diet-changesets design decision 5). */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
+    }
 }
