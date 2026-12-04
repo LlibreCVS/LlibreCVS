@@ -4,6 +4,7 @@ package com.intellij.cvsSupport2.changeBrowser;
 import com.intellij.CvsBundle;
 // LibreCVS upstream-patch: the tags of the Repository view (repository-tags).
 import by.devlab.cvs.history.RepositoryTags;
+import by.devlab.cvs.history.TagRowDecorator;
 import com.intellij.cvsSupport2.CvsUtil;
 import com.intellij.cvsSupport2.application.CvsEntriesManager;
 import com.intellij.cvsSupport2.connections.CvsEnvironment;
@@ -23,9 +24,11 @@ import com.intellij.openapi.vcs.RepositoryLocation;
 import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vcs.actions.VcsContextFactory;
 import com.intellij.cvsSupport2.util.CvsValidParent;
+import com.intellij.openapi.vcs.changes.committed.DecoratorManager;
 import com.intellij.openapi.vcs.changes.committed.RepositoryLocationGroup;
 import com.intellij.openapi.vcs.changes.committed.VcsCommittedListsZipper;
 import com.intellij.openapi.vcs.changes.committed.VcsCommittedListsZipperAdapter;
+import com.intellij.openapi.vcs.changes.committed.VcsCommittedViewAuxiliary;
 import com.intellij.openapi.vcs.history.VcsRevisionNumber;
 import com.intellij.openapi.vcs.versionBrowser.ChangeBrowserSettings;
 import com.intellij.openapi.vcs.versionBrowser.ChangesBrowserSettingsEditor;
@@ -129,7 +132,15 @@ public class CvsCommittedChangesProvider implements CachingCommittedChangesProvi
 
   @Override
   public ChangeListColumn @NotNull [] getColumns() {
-    return new ChangeListColumn[] { ChangeListColumn.DATE, ChangeListColumn.NAME, ChangeListColumn.DESCRIPTION, BRANCH_COLUMN };
+    return new ChangeListColumn[] { ChangeListColumn.DATE, ChangeListColumn.NAME, ChangeListColumn.DESCRIPTION, BRANCH_COLUMN,
+      // LibreCVS upstream-patch: the tags of each commit's file revisions (repository-tags).
+      TAGS_COLUMN };
+  }
+
+  // LibreCVS upstream-patch: the Repository panel shows the tags of each commit (repository-tags).
+  @Override
+  public @Nullable VcsCommittedViewAuxiliary createActions(@NotNull DecoratorManager manager, @Nullable RepositoryLocation location) {
+    return TagRowDecorator.install(myProject, manager, location);
   }
 
   @Override
@@ -402,6 +413,19 @@ public class CvsCommittedChangesProvider implements CachingCommittedChangesProvi
     public Object getValue(final CvsChangeList changeList) {
       final String branch = changeList.getBranch();
       return branch == null ? "HEAD" : branch;
+    }
+  };
+
+  // LibreCVS upstream-patch: the same text as the commit's row in the Repository view (repository-tags).
+  private final ChangeListColumn<CvsChangeList> TAGS_COLUMN = new ChangeListColumn<CvsChangeList>() {
+    @Override
+    public String getTitle() {
+      return CvsBundle.message("changelist.column.tags");
+    }
+
+    @Override
+    public Object getValue(final CvsChangeList changeList) {
+      return RepositoryTags.getInstance(myProject).rowText(changeList);
     }
   };
 }
