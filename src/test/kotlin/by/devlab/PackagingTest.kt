@@ -99,6 +99,55 @@ class PackagingTest {
     }
 
     @Test
+    @DisplayName("Toolbar actions carry their icons")
+    fun toolbarActionsCarryTheirIcons() {
+        val actions = descriptorActions().associateBy { it.getAttribute("id") }
+        for ((id, icon) in listOf(
+            "LibreCVS.PutOnTag" to "AllIcons.Nodes.Tag",
+            "LibreCVS.UpdateToChangeset" to "AllIcons.Actions.CheckOut",
+            "LibreCVS.MergeChangeset" to "AllIcons.Vcs.Merge",
+            "LibreCVS.UndoChangeset" to "AllIcons.Actions.Undo",
+            "LibreCVS.BranchWidget" to "AllIcons.Vcs.Branch",
+        )) {
+            val action = checkNotNull(actions[id]) { "no action $id in the packaged descriptor" }
+            assertEquals(icon, action.getAttribute("icon"), "icon of $id")
+        }
+    }
+
+    @Test
+    @DisplayName("No toolbar action lacks an icon")
+    fun noToolbarActionLacksAnIcon() {
+        val toolbarActions = descriptorActions().filter { action ->
+            action.children("add-to-group").any { it.getAttribute("group-id").contains("Toolbar") }
+        }
+        assertTrue(toolbarActions.isNotEmpty(), "no action of the packaged descriptor is added to a toolbar")
+        val problems = toolbarActions.mapNotNull { action ->
+            val id = action.getAttribute("id")
+            val icon = action.getAttribute("icon")
+            when {
+                icon.isEmpty() -> "$id has no icon"
+                !resolvesToAllIconsField(icon) -> "$id has icon $icon, which is no field of AllIcons"
+                else -> null
+            }
+        }
+        assertTrue(problems.isEmpty(), problems.joinToString("\n"))
+    }
+
+    /** Whether [icon], written `AllIcons.<Class>.<Field>`, names a static field of the platform's `AllIcons`. */
+    private fun resolvesToAllIconsField(icon: String): Boolean {
+        val parts = icon.split('.')
+        if (parts.size != 3 || parts[0] != "AllIcons") return false
+        return runCatching { Class.forName("com.intellij.icons.AllIcons\$${parts[1]}").getField(parts[2]) }.isSuccess
+    }
+
+    /** Every `<action>` of the packaged descriptor, also those nested in a `<group>`. */
+    private fun descriptorActions(): List<Element> =
+        descriptor().children("actions").flatMap { actions ->
+            val nodes = actions.getElementsByTagName("action")
+            (0 until nodes.length).map { nodes.item(it) as Element }
+        }
+
+    @Test
     @DisplayName("Packaged descriptor carries no former name")
     fun packagedDescriptorCarriesNoFormerName() {
         val text = jarEntry("META-INF/plugin.xml")
