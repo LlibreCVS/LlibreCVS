@@ -3,6 +3,8 @@
 package com.intellij.cvsSupport2.changeBrowser;
 
 import com.intellij.cvsSupport2.CvsVcs2;
+// LibreCVS upstream-patch: see getChanges.
+import by.devlab.cvs.history.TaggedChange;
 import com.intellij.cvsSupport2.connections.CvsEnvironment;
 import com.intellij.cvsSupport2.cvsoperations.dateOrRevision.SimpleRevision;
 import com.intellij.cvsSupport2.history.CvsRevisionNumber;
@@ -151,7 +153,9 @@ public class CvsChangeList implements CommittedChangeList {
           : new CvsContentRevision(new File(wrapper.getFile()), localFile,
                                    new SimpleRevision(revision.getNumber()),
                                    myEnvironment, myProject);
-        myChanges.add(new Change(beforeRevision, afterRevision));
+        // LibreCVS upstream-patch: a change that shows the tags of its revision in the changed-files tree (repository-tags).
+        myChanges.add(new TaggedChange(beforeRevision, afterRevision, myProject, this,
+                                       new FileRevision(wrapper.getFile(), revision.getNumber(), DEAD_STATE.equals(state), wrapper.getTime())));
       }
     }
     return myChanges;
