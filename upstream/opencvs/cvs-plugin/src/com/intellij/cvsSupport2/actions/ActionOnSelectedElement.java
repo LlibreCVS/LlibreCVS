@@ -39,6 +39,7 @@ import java.util.ArrayList;
 
 public abstract class ActionOnSelectedElement extends AbstractAction {
 
+  // LibreCVS upstream-patch: takes the CVS context instead of the platform's VcsContext (scheduled for removal).
   protected static File[] getAllSelectedFiles(CvsContext context) {
     VirtualFile[] selectedFiles = context.getSelectedFiles();
     File[] selectedIOFiles = context.getSelectedIOFiles();

@@ -24,6 +24,7 @@ import org.netbeans.lib.cvsclient.command.watch.WatchMode;
 
 public abstract class AbstractWatchOnOffAction extends AbstractActionFromEditGroup {
   @Override
+  // LibreCVS upstream-patch: takes the CVS context instead of the platform's VcsContext (scheduled for removal).
   protected abstract String getTitle(CvsContext context);
 
   @Override

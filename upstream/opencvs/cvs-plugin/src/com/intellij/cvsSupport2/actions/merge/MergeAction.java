@@ -27,6 +27,7 @@ public class MergeAction extends AnAction {
     myVisibility.canBePerformedOnSeveralFiles();
     myVisibility.addCondition(new CvsActionVisibility.Condition() {
       @Override
+      // LibreCVS upstream-patch: takes the CVS context instead of the platform's VcsContext (scheduled for removal).
       public boolean isPerformedOn(CvsContext context) {
         VirtualFile[] files = context.getSelectedFiles();
         for(VirtualFile file: files) {

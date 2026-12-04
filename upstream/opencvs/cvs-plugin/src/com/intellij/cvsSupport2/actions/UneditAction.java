@@ -30,6 +30,7 @@ import com.intellij.openapi.vfs.VirtualFile;
  */
 public class UneditAction extends AbstractActionFromEditGroup {
   @Override
+  // LibreCVS upstream-patch: takes the CVS context instead of the platform's VcsContext (scheduled for removal).
   public void actionPerformed(final CvsContext context) {
     VirtualFile[] selectedFiles = context.getSelectedFiles();
     int modifiedFiles = 0;

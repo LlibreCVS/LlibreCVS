@@ -40,6 +40,7 @@ public class CheckoutAction extends AbstractAction {
   }
 
   @Override
+  // LibreCVS upstream-patch: takes the CVS context instead of the platform's VcsContext (scheduled for removal).
   protected String getTitle(CvsContext context) {
     return CvsBundle.message("operation.name.check.out.project");
   }

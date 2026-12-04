@@ -63,6 +63,7 @@ public class AddFileOrDirectoryAction extends ActionOnSelectedElement {
   }
 
   @Override
+  // LibreCVS upstream-patch: takes the CVS context instead of the platform's VcsContext (scheduled for removal).
   protected String getTitle(CvsContext context) {
     return myTitle;
   }

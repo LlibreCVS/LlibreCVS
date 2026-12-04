@@ -303,6 +303,8 @@ tasks.test {
     systemProperty("librecvs.version", project.version.toString())
     // The cvs 1.11 program that runs the throwaway test server, when PATH finds another one (e.g. CVSNT) first.
     providers.gradleProperty("librecvs.cvs").orNull?.let { systemProperty("librecvs.cvs", it) }
+    // UpstreamEditsRecordTest checks the README "Upstream edits" table against the edited upstream files.
+    inputs.file("README.md")
     // PackagingTest inspects the plugin jar that goes into the distribution.
     val pluginJar = tasks.named<org.jetbrains.intellij.platform.gradle.tasks.ComposedJarTask>("composedJar").flatMap { it.archiveFile }
     inputs.file(pluginJar)

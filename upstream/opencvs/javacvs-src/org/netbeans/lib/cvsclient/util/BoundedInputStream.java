@@ -4,9 +4,9 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * A view of the next {@code length} bytes of a shared stream: reads and skips stop at that boundary, and closing it
- * leaves the underlying stream open. Used for the content of one received file, so that a failure while writing the
- * file cannot read into, or skip past, the next response.
+ * LibreCVS upstream-patch (new file): a view of the next {@code length} bytes of a shared stream: reads and skips stop
+ * at that boundary, and closing it leaves the underlying stream open. Used for the content of one received file, so
+ * that a failure while writing the file cannot read into, or skip past, the next response.
  */
 public final class BoundedInputStream extends InputStream {
 

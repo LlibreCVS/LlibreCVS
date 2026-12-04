@@ -266,6 +266,7 @@ public final class DefaultResponseHandler extends AbstractResponseHandler {
                                                    int fileLength,
                                                    IConnectionStreams connectionStreams,
                                                    boolean merged) throws IOException {
+    // LibreCVS upstream-patch: one file that cannot be received no longer ends the checkout or update.
     // The file's bytes are read through a stream bounded to its length, and any failure while receiving it skips
     // exactly this file: the rest of its bytes are drained, so the next response is parsed in step.
     final BoundedInputStream content = new BoundedInputStream(connectionStreams.getInputStream(), fileLength);

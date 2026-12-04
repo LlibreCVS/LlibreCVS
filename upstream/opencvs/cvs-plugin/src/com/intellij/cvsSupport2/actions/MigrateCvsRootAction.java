@@ -55,6 +55,7 @@ public class MigrateCvsRootAction extends AnAction implements DumbAware {
 
   @Override
   public void actionPerformed(@NotNull AnActionEvent event) {
+    // LibreCVS upstream-patch: takes the CVS context instead of the platform's VcsContext (scheduled for removal).
     final CvsContext context = CvsContextWrapper.createInstance(event);
     final VirtualFile selectedFile = context.getSelectedFile();
     final Project project = context.getProject();

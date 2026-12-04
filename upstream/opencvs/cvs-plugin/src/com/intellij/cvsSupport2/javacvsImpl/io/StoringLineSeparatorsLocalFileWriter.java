@@ -113,6 +113,7 @@ public class StoringLineSeparatorsLocalFileWriter implements ILocalFileWriter {
       myLocalFileWriter.writeBinaryFile(fileObject, length, inputStream, readOnly, fileReadOnlyHandler, cvsFileSystem);
     }
     catch (IOException ex) {
+      // LibreCVS upstream-patch: rethrown, so that the response handler reports the file and skips the rest of its bytes.
       throw processWriteException(ex, cvsFileSystem.getLocalFileSystem(), fileObject);
     }
 
@@ -145,6 +146,7 @@ public class StoringLineSeparatorsLocalFileWriter implements ILocalFileWriter {
                                       fileSystem, charSet);
     }
     catch (IOException ex) {
+      // LibreCVS upstream-patch: rethrown, so that the response handler reports the file and skips the rest of its bytes.
       throw processWriteException(ex, fileSystem, fileObject);
     }
 

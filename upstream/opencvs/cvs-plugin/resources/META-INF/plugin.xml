@@ -59,6 +59,7 @@
     <projectService serviceImplementation="com.intellij.cvsSupport2.cvsstatuses.CvsLocalContentBaseline"/>
 
     <projectService serviceImplementation="com.intellij.cvsSupport2.cvsoperations.common.CvsRootMappingHistory"/>
+    <!-- LibreCVS upstream-patch: the stored result of the last CVS root discovery and the CVS commands running now. -->
     <projectService serviceImplementation="com.intellij.cvsSupport2.cvsoperations.common.CvsRootDiscoveryState"/>
     <projectService serviceImplementation="com.intellij.cvsSupport2.cvsExecution.CvsOperationActivity"/>
     <vcsRootChecker implementation="com.intellij.cvsSupport2.cvsoperations.common.CvsRootChecker"/>

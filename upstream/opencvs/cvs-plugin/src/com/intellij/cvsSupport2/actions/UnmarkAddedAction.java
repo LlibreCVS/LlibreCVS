@@ -50,6 +50,7 @@ public class UnmarkAddedAction extends AnAction{
 
   @Override
   public void actionPerformed(@NotNull AnActionEvent e) {
+    // LibreCVS upstream-patch: takes the CVS context instead of the platform's VcsContext (scheduled for removal).
     CvsContext context = CvsContextWrapper.createCachedInstance(e);
     final VirtualFile[] selectedFiles = context.getSelectedFiles();
     ProgressManager.getInstance().runProcessWithProgressSynchronously(() -> {

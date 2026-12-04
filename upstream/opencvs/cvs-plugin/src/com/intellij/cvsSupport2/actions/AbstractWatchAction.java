@@ -27,6 +27,7 @@ import org.netbeans.lib.cvsclient.command.watch.WatchMode;
 
 public abstract class AbstractWatchAction extends AbstractActionFromEditGroup {
   @Override
+  // LibreCVS upstream-patch: takes the CVS context instead of the platform's VcsContext (scheduled for removal).
   protected CvsHandler getCvsHandler(CvsContext context) {
     CvsConfiguration configuration = CvsConfiguration.getInstance(context.getProject());
     WatcherDialog dialog = createDialog(configuration, context);
