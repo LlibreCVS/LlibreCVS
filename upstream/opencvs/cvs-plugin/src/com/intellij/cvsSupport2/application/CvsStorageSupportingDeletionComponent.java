@@ -47,6 +47,14 @@ public class CvsStorageSupportingDeletionComponent implements VirtualFileListene
   }
 
   public void activate() {
+    // LibreCVS upstream-patch: an activation while active changes nothing, and each activation registers its listeners
+    // under a fresh disposable (deactivate() releases and clears it), so CVS can be deactivated and activated again.
+    if (myIsActive) {
+      return;
+    }
+    if (myListenerDisposable == null) {
+      myListenerDisposable = Disposer.newDisposable();
+    }
     initializeDeletedStorage();
     VirtualFileManager.getInstance().addVirtualFileListener(this, myListenerDisposable);
     CvsEntriesManager.getInstance().activate();
