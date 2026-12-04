@@ -64,8 +64,8 @@ dependencies {
     // The JUnit version the IDE's test framework is built against (tests-bootstrap of 2026.3.0.1 declares 6.1.3).
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
-    // Gradle 9 no longer provides the launcher.
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // Gradle 9 no longer provides the launcher; the test sources implement its LauncherSessionListener (ForkSandbox).
+    testImplementation("org.junit.platform:junit-platform-launcher")
     // Workaround for IJPL-159134 from the IntelliJ Platform Gradle Plugin FAQ.
     testRuntimeOnly("junit:junit:4.13.2")
 }
