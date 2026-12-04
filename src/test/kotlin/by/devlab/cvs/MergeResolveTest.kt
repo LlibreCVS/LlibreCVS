@@ -42,6 +42,8 @@ class MergeResolveTest {
     @DisplayName("CVS offers a merge provider; Conflict sides are loaded in the file's encoding; Resolved file leaves the conflict status")
     fun mergeProviderLoadsConflictSidesAndResolvesTheConflict() {
         val file = conflicted("merge-resolve")
+        // Taken before the sides are loaded, as on an untouched conflicted file.
+        val statusBefore = CvsStatusProvider.getStatus(file)
         val vcs = CvsVcs2.getInstance(project.get())
 
         val provider = vcs.mergeProvider
@@ -61,7 +63,7 @@ class MergeResolveTest {
         }
 
         scenario("Resolved file leaves the conflict status") {
-            assertEquals(FileStatus.MERGED_WITH_CONFLICTS, CvsStatusProvider.getStatus(file))
+            assertEquals(FileStatus.MERGED_WITH_CONFLICTS, statusBefore)
             provider.conflictResolvedForFile(file)
             assertNotEquals(FileStatus.MERGED_WITH_CONFLICTS, CvsStatusProvider.getStatus(file))
         }
