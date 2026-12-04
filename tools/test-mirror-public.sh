@@ -301,11 +301,28 @@ case_push_sends_main_and_the_new_tag_only() {
     eq "$(git -C "$W/origin.git" tag -l)" "v1.2.3" "origin tags"
 }
 
+case_private_gitignore_not_mirrored() {
+    setup gitignore
+    # The private .gitignore is already mirrored up to here; the public one is its own.
+    pcommit "chore: private ignores" ".gitignore=build/"
+    git -C "$W/private" update-ref refs/mirror/public main
+    pubcommit ".gitignore=out/"
+    local before; before=$(pubhead)
+    pcommit "feat: change A" "src/A.kt=line B" ".gitignore=build/
+.superpowers/"
+    local out; out=$(mirror --align)
+    echo "$out"
+    if echo "$out" | grep -q '^align'; then fail "align commit made"; fi
+    eq "$(git -C "$W/public" rev-list --count "$before..main")" 1 "new public commits"
+    eq "$(git -C "$W/public" diff-tree --no-commit-id --name-only -r main)" "src/A.kt" "changed files"
+    eq "$(git -C "$W/public" show main:.gitignore)" "out/" "public .gitignore"
+}
+
 ONLY=${ONLY:-}
 for c in "commits replayed filtered" "private-only commit skipped" "merge commit not replayed" \
     "conflicting branch folded" "merge resolution carried" "dry run changes nothing" "sync point advances" "missing sync point refused" "diverged tree refused" \
     "align commit added" "conflicting commit refused" "drifted change aligned" "release tag created" "existing tag refused" \
-    "no push without flag" "push sends main and the new tag only"; do
+    "no push without flag" "push sends main and the new tag only" "private gitignore not mirrored"; do
     [ -z "$ONLY" ] || [ "$ONLY" = "$c" ] || continue
     run_case "$c"
 done

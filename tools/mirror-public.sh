@@ -14,7 +14,8 @@
 # (the merge's for a resolution or fold), and its message loses the Co-Authored-By trailers; a commit left with no
 # public change is skipped. The commits are built in the private
 # repository (3-way patches applied to a temporary index, so no working copy is touched); the public `main`
-# fast-forwards to them only when the resulting tree equals the private `main` tree without the private files.
+# fast-forwards to them only when the resulting tree equals the private `main` tree without the private files
+# (the public repository keeps its own .gitignore).
 # Then the sync point moves to the private `main`.
 #
 #   --since <commit>  the last private commit already in the public repository (first run, or to override)
@@ -31,8 +32,10 @@ EMAIL=librecvs@users.noreply.github.com
 SYNC_REF=refs/mirror/public
 HEAD_REF=refs/mirror/public-head
 NEXT_REF=refs/mirror/public-next
-# Paths that never leave the private repository.
-EXCLUDED=(openspec .claude .agents .superpowers CLAUDE.md docs/state.md docs/guide)
+# Paths that never leave the private repository. The public repository keeps its own .gitignore: the private one
+# is never carried, and the tree check takes the public file as it is (PUBLIC_OWN).
+EXCLUDED=(openspec .claude .agents .superpowers CLAUDE.md docs/state.md docs/guide .gitignore)
+PUBLIC_OWN=(.gitignore)
 PATHSPEC=(.)
 for p in "${EXCLUDED[@]}"; do PATHSPEC+=(":(exclude)$p"); done
 
@@ -243,11 +246,12 @@ while read -r c; do
     : > "$TMP/out"
 done < <(git rev-list --reverse --first-parent "$BASE..$SRC")
 
-# The public tree must equal the private main tree without the private files.
+# The public tree must equal the private main tree without the private files, plus the public repository's own files.
 export GIT_INDEX_FILE="$TMP/expected"
 git read-tree "$SRC"
 # -f: this index is not the working copy's, so its entries never match the files on disk.
 git rm -r -q -f --cached --ignore-unmatch -- "${EXCLUDED[@]}" > /dev/null
+git ls-tree --full-tree "$TIP" -- "${PUBLIC_OWN[@]}" | git update-index --index-info
 EXPECTED=$(git write-tree)
 unset GIT_INDEX_FILE
 if [ "$EXPECTED" != "$(git rev-parse "$TIP^{tree}")" ]; then
