@@ -363,7 +363,7 @@ class UpdateToChangesetTest {
     }
 
     @Test
-    @DisplayName("Cancelled update is reported")
+    @DisplayName("Cancelled update is reported; Update to This Changeset cancelled")
     fun updateToThisChangesetCancelled() {
         val a = root("cancel-a")
         val b = root("cancel-b")
