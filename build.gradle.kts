@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "by.devlab"
-version = "1.0.8"
+version = "1.0.9"
 
 // OpenCVS (git subtree, see README.md) is compiled by this build, as its own build does: the Java sources, the
 // resource bundles that sit next to them, and its bundled SSH library. Upstream's build script is not used.
@@ -84,12 +84,14 @@ val pluginDescription = """
       <tr><th>Area</th><th>OpenCVS</th><th>LibreCVS</th></tr>
       <tr><td>IDE versions</td><td>2023.2 – 2026.2</td><td>2026.1 and later, no upper bound</td></tr>
       <tr><td>Branch popup</td><td>—</td><td>One popup with branch actions, the branches common to all CVS roots and a per-root list; search; the current branch is marked</td></tr>
-      <tr><td>Switching branches</td><td>Per working copy</td><td>Switch to a branch or back to the trunk over all CVS roots at once, with a confirmation for uncommitted changes</td></tr>
+      <tr><td>Switching branches</td><td>Per working copy</td><td>Switch to a branch or back to the trunk over all CVS roots at once, with a confirmation for uncommitted changes or Shelve and Switch; cancellable</td></tr>
       <tr><td>Creating a branch</td><td>Per working copy</td><td>Over all CVS roots at once; an existing branch name is decided by the user</td></tr>
       <tr><td>Branch indicator</td><td>—</td><td>Current branch in the main toolbar and the status bar, mixed working copies marked; the commit window names the branch</td></tr>
       <tr><td>Merging</td><td>Manual merge of a branch</td><td>Merge into Current over the roots with merge-point tags; an unfinished merge is shown and can be completed or forgotten</td></tr>
       <tr><td>Tagging a committed changeset</td><td>—</td><td>Put on Tag for a commit in the repository history (tags its files in the repository, no working copy needed)</td></tr>
       <tr><td>Updating to a committed changeset</td><td>—</td><td>Update to This Changeset for a commit in the repository history: the whole project or one folder to the trunk as of that commit, time-zone safe; Back to Trunk returns to the latest revisions</td></tr>
+      <tr><td>Merging or undoing a committed changeset</td><td>—</td><td>Merge This Changeset into Current and Undo This Changeset for a trunk or branch commit in the repository history, keyword-safe, nothing committed</td></tr>
+      <tr><td>Tags in the repository history</td><td>—</td><td>Each commit shows the tags of its files and how many carry none; the changed files show their tags, untagged ones in red</td></tr>
       <tr><td>Weekly tag</td><td>—</td><td>Commit and tag with the current week: tag <code>Dwwyyyy</code> (ISO 8601 week and year), moved on every commit of the week</td></tr>
       <tr><td>Local repositories (<code>:local:</code>)</td><td>Runs a <code>cvs</code> executable</td><td>Rejected: no external programs are ever run</td></tr>
       <tr><td>Cyrillic directory names</td><td>One encoding</td><td>Recognized in UTF-8 and in the encoding set in the CVS settings</td></tr>

@@ -1,3 +1,66 @@
+<h2>1.0.9</h2>
+<p>Released 2026-12-04.</p>
+<h3>Tags in the Repository tab</h3>
+<p>The <b>Repository</b> tab of the Version Control tool window now shows which tags a commit carries, without running <code>cvs log</code> by hand.</p>
+<ul>
+<li><b>Each commit row lists its tags</b>: every tag that points exactly at the revision of one of its files, followed by how many of its files carry no tag, for example <code>D482026, TEST · 3 untagged</code>. The same text is in the new <b>Tags</b> column (Details popup, Group by, Browse Changes).</li>
+<li><b>The changed files of a selected commit show their own tags</b>; a file whose revision has no tag is shown in red. <b>Show History</b> in that file list's context menu opens the file's CVS history.</li>
+<li><b>Read in the background</b> with one header-only <code>rlog</code> of the module when the tab opens and when it loads the history. Put on Tag and a commit with a tag (also the weekly tag) update the shown tags at once.</li>
+<li>Branch tags and the plugin's merge-point tags (<code>…_MERGING_…</code>, <code>…_MERGED_…</code>) are never shown.</li>
+</ul>
+<h3>Merge This Changeset into Current and Undo This Changeset</h3>
+<p>Two new actions in the <b>Repository</b> tab, on its toolbar and in a changeset's context menu after <b>Update to This Changeset…</b>, bring the changes of one committed changeset into the working copy or take them out of it — for example to carry a fix from a branch to the trunk or to another branch.</p>
+<ul>
+<li><b>Keyword-safe.</b> Each file is joined by CVS with keyword expansion off, so an expanded <code>$Header$</code> or <code>$Id$</code> does not cause conflicts; afterwards each file gets back its own keyword option, and no sticky <code>-kk</code> remains.</li>
+<li><b>Trunk and branch changesets.</b> Enabled for one selected changeset, whatever branch it was committed on; changed, added and removed files are handled.</li>
+<li><b>Every root that can take it</b>: each CVS root of the project on the changeset's repository that is on the trunk or a branch. A root on a tag or a date, with files on another branch or without the changeset's files is skipped with the reason.</li>
+<li><b>Uncommitted changes in the changeset's files are confirmed once</b>; changes in other files are not asked about.</li>
+<li><b>Nothing is committed and no tag is moved.</b> One notification lists merged, skipped, failed and conflicting files, with <b>Resolve Conflicts…</b>, and the files the join also brought up to the head of their branch. The run can be cancelled.</li>
+</ul>
+<h3>Shelve and Switch</h3>
+<p>When the working copy has uncommitted changes, <b>Switch</b>, <b>Back to Trunk</b>, <b>Update to This Changeset…</b> and <b>New Branch…</b> → <b>Use Existing</b> with <b>Switch to the branch</b> offer a third answer next to carrying the edits over and Cancel.</p>
+<ul>
+<li><b>Shelve and Switch</b> (<b>Shelve and Update</b> for Update to This Changeset) puts the modified files on the IDE shelf (one shelf per change list, named <code>LibreCVS: before switch to &lt;target&gt;</code>), switches a clean working copy and then unshelves the edits into the change lists they came from.</li>
+<li>The notification names the shelf and says whether everything came back; what could not be restored stays on the shelf. A failed or conflicting switch still brings the edits back.</li>
+<li><b>Switch</b> (carry the edits over) stays the default answer.</li>
+</ul>
+<h3>Branch operations can be cancelled</h3>
+<ul>
+<li><b>Switch, Back to Trunk, Update to This Changeset and Merge into Current show a cancel button</b> in the IDE progress. A cancel stops before the next root or inside the running CVS command.</li>
+<li><b>One report after a cancel</b>: the roots already done, the interrupted root as cancelled (it may be partly switched, updated or merged; running the same action again finishes it) and the roots not reached as skipped. A cancelled merge root is tracked as an unfinished merge.</li>
+<li><b>Branch list loads show progress</b> ("Loading CVS branches") and can be cancelled; they stop when the project closes.</li>
+</ul>
+<h3>Actions in the notifications</h3>
+<ul>
+<li><b>Resolve Conflicts…</b> in the report of a switch, Back to Trunk, New Branch…, a merge or Update to This Changeset opens the merge dialog for the files that still have conflicts.</li>
+<li><b>Show Merge</b> opens the branch popup when a root was skipped for its unfinished merge, where Complete Merge and Forget Merge are.</li>
+<li><b>Back to Trunk</b> in the report of Update to This Changeset puts the updated working copies back on the trunk.</li>
+</ul>
+<h3>Clearer reports and dates</h3>
+<ul>
+<li><b>Binary files in a merge</b>: CVS replaces a binary file that a merge changes and keeps the old one as <code>.#&lt;file&gt;.&lt;revision&gt;</code>. Merge into Current and the changeset merge now list such files under "Binary files replaced by the merged revision, check them" with the backup's name, instead of calling every one a conflict.</li>
+<li><b>Dates in your time zone.</b> The branch indicator and the commit window show a sticky date in the IDE's time zone (the tooltip adds the UTC time); the Update to This Changeset dialog names the time in your zone. The date sent to the server stays in UTC. A date update is called an update, not a switch.</li>
+<li><b>A failed Refresh Branch List is visible</b>: the popup shows <code>Last refresh failed: …</code> under the root and a warning notification names each failed root; the old list is kept.</li>
+<li><b>An offline root is reported as failed</b> ("CVS command did not run"), not as switched or updated, when the login was cancelled or the IDE is in offline mode.</li>
+</ul>
+<h3>Faster branch operations</h3>
+<ul>
+<li><b>Shorter waits before the prompts</b> of Merge, Delete Branch and Switch: the plugin reuses its current count of mixed files instead of walking whole working copies, and checks for uncommitted changes without a full rescan of the change list.</li>
+<li><b>Shorter waits after a switch or merge</b>: only the files the update reported are reloaded, not the whole root.</li>
+<li><b>Less disk work</b> after a change of the CVS mappings and while a CVS command runs, and progress texts change at most a few times a second.</li>
+<li>If the IDE's change list is still updating, the uncommitted-changes question is still asked and says so.</li>
+</ul>
+<h3>Fixes</h3>
+<ul>
+<li><b>Merge into Current no longer fails on a binary file</b>, and no longer overwrites an unversioned local file that is in the way of a file the merge adds: that file is reported (<code>move away &lt;name&gt;; it is in the way</code>) and the rest is merged.</li>
+<li><b>No sticky <code>-kk</code> on untouched files after Merge into Current.</b> Files the merge did not change get back their keyword option, and their keywords are expanded again.</li>
+<li><b>Sticky dates are read correctly.</b> An afternoon date written by CVS was read 12 hours off (and shifted by the time zone) by some operations and captions.</li>
+<li><b>A failing branch operation shows a LibreCVS error notification</b> naming the failure, instead of an IDE error. While Update Project runs, branch actions are disabled.</li>
+<li><b>Resolve Conflicts…</b> right after resolving a file no longer opens the merge dialog for it again.</li>
+<li><b>Tracked subdirectories are no longer taken for separate CVS roots</b> for a moment during a CVS update or commit.</li>
+<li><b>No IDE error</b> after a CVS checkout opens the new project, and none when the IDE unloads or updates the plugin.</li>
+<li><b>Icons</b> on the Repository tab's toolbar and in the changeset context menu instead of placeholders.</li>
+</ul>
 <h2>1.0.8</h2>
 <p>Released 2026-12-02.</p>
 <h3>The Update options open when a date, tag or merge is saved</h3>
