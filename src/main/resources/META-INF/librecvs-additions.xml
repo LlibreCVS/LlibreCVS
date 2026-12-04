@@ -40,6 +40,10 @@
       <add-to-group group-id="CommittedChangesToolbar" anchor="after" relative-to-action="LibreCVS.MergeChangeset"/>
       <add-to-group group-id="ChangesViewPopupMenu" anchor="after" relative-to-action="LibreCVS.MergeChangeset"/>
     </action>
+    <action id="LibreCVS.ShowFileHistory" class="by.devlab.cvs.history.ShowFileHistoryAction" text="Show History"
+            description="Open the CVS history of the selected file of the commit" icon="AllIcons.Vcs.History">
+      <add-to-group group-id="Vcs.RepositoryChangesBrowserMenu" anchor="last"/>
+    </action>
     <action id="LibreCVS.BranchWidget" class="by.devlab.cvs.branches.BranchToolbarAction" text="CVS Branch"
             description="The CVS branch, tag or date of the project's working copies">
       <add-to-group group-id="MainToolbarLeft" anchor="before" relative-to-action="MainToolbarGeneralActionsGroup"/>
