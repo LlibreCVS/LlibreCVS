@@ -159,8 +159,8 @@ class WorkingCopyRootTest {
 
     // Review focus: mixed encodings.
     @Test
-    @DisplayName("Mixed encodings do not break the check")
-    fun mixedEncodingsDoNotBreakTheCheck() {
+    @DisplayName("Cyrillic subdirectory with windows-1251 entries is not a root (mixed encodings)")
+    fun cyrillicSubdirectoryWithWindows1251EntriesIsNotARootMixedEncodings() {
         val top = topWorkingCopy()
         val utf8Entries = FakeWorkingCopy.write(
             top.resolve("исходники").createDirectories(), repository, "module/исходники", charset = windows1251,
@@ -217,8 +217,8 @@ class WorkingCopyRootTest {
 
     // Review focus: Entries.Log order.
     @Test
-    @DisplayName("Last Entries.Log line wins")
-    fun lastEntriesLogLineWins() {
+    @DisplayName("Subdirectory added in Entries.Log is not a root (last line wins)")
+    fun subdirectoryAddedInEntriesLogIsNotARootLastLineWins() {
         val top = topWorkingCopy()
         val src = FakeWorkingCopy.write(top.resolve("src").createDirectories(), repository, "module/src")
         FakeWorkingCopy.logEntry(top, "A D/src////")
@@ -332,8 +332,8 @@ class WorkingCopyRootTest {
 
     // Review focus: CVS/Entries.Log absent at one root check and present at the next.
     @Test
-    @DisplayName("Entries.Log created between two root checks is read")
-    fun entriesLogCreatedBetweenTwoRootChecksIsRead() {
+    @DisplayName("Changed parent entries are read again (Entries.Log created)")
+    fun changedParentEntriesAreReadAgainEntriesLogCreated() {
         val top = topWorkingCopy()
         val src = trackedSubdirectory(top, "src")
         assertFalse(isRoot(src))
@@ -345,8 +345,8 @@ class WorkingCopyRootTest {
 
     // Review focus: the CVS encoding setting changed between two root checks.
     @Test
-    @DisplayName("Root check under another encoding setting reads the parent again")
-    fun rootCheckUnderAnotherEncodingSettingReadsTheParentAgain() {
+    @DisplayName("Changed parent entries are read again (encoding setting changed)")
+    fun changedParentEntriesAreReadAgainEncodingSettingChanged() {
         val top = topWorkingCopy()
         val src = trackedSubdirectory(top, "src")
 
@@ -361,8 +361,8 @@ class WorkingCopyRootTest {
     // Review focus: a child that is also a walk container does not make the walk drop its parent's admin data early,
     // and the parent's other tracked children are still recognized.
     @Test
-    @DisplayName("Tracked children are recognized when one sibling is a walk container")
-    fun trackedChildrenAreRecognizedWhenOneSiblingIsAWalkContainer() {
+    @DisplayName("Parent admin files are read once for all children (one sibling is a walk container)")
+    fun parentAdminFilesAreReadOnceForAllChildrenOneSiblingIsAWalkContainer() {
         val top = topWorkingCopy()
         val first = trackedSubdirectory(top, "a")
         val second = trackedSubdirectory(top, "b")

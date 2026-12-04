@@ -99,8 +99,8 @@ class RootDiscoveryTest {
 
     // Review focus: stored paths written with backslashes or another drive-letter case still match.
     @Test
-    @DisplayName("Stored paths with backslashes and another drive-letter case still match")
-    fun storedPathsWithBackslashesAndAnotherDriveLetterCaseStillMatch() {
+    @DisplayName("Unchanged project starts without a walk (backslashes and drive-letter case)")
+    fun unchangedProjectStartsWithoutAWalkBackslashesAndDriveLetterCase() {
         val first = workingCopy(projectDir().resolve("first"))
         probe.startWith(defaultMapping())
         val mappings = probe.currentMappings()

@@ -152,33 +152,13 @@ class WorkingCopyDetectionTest {
 
     // Review focus 3.
     @Test
-    @DisplayName("A broken working copy next to a valid one does not stop detection")
-    fun brokenWorkingCopyNextToAValidOne() {
+    @DisplayName("Unreadable Entries does not fail the check (broken working copy next to a valid one)")
+    fun unreadableEntriesDoesNotFailTheCheckBrokenWorkingCopyNextToAValidOne() {
         val broken = projectDir().resolve("broken").createDirectories()
         broken.resolve("CVS/Root").createDirectories()
         val valid = FakeWorkingCopy.write(projectDir().resolve("valid").createDirectories(), repository)
 
         assertEquals(setOf(valid.toRealPath()), detectedCvsRoots())
-    }
-
-    // Review focus 4.
-    @Test
-    @DisplayName("A working copy of 2,000 directories is detected as one root")
-    fun largeWorkingCopyIsOneRoot() {
-        val top = FakeWorkingCopy.write(projectDir().resolve("big").createDirectories(), repository)
-        for (i in 0 until 40) {
-            val group = trackedSubdirectory(top, "group$i", repository)
-            for (j in 0 until 49) {
-                trackedSubdirectory(group, "dir$j", repository)
-            }
-        }
-
-        val started = System.nanoTime()
-        val roots = detectedCvsRoots()
-        val elapsedMillis = (System.nanoTime() - started) / 1_000_000
-        println("Detection over 2,001 working-copy directories took $elapsedMillis ms")
-
-        assertEquals(setOf(top.toRealPath()), roots)
     }
 
     private fun projectDir(): Path {

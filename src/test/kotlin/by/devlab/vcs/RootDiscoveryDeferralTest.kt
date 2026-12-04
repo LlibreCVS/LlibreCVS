@@ -124,8 +124,8 @@ class RootDiscoveryDeferralTest {
 
     // Review focus: a command that throws, on each execution path, ends exactly once and releases discovery.
     @Test
-    @DisplayName("A command that throws releases discovery")
-    fun aCommandThatThrowsReleasesDiscovery() = assertWaitingDiscoveryRunsAfter(Outcome.THROW)
+    @DisplayName("A canceled command releases discovery (command throws)")
+    fun aCanceledCommandReleasesDiscoveryCommandThrows() = assertWaitingDiscoveryRunsAfter(Outcome.THROW)
 
     /**
      * On each execution path: a command that ends with [outcome] holds a discovery requested while it runs, and the
@@ -162,8 +162,8 @@ class RootDiscoveryDeferralTest {
 
     // Review focus: a command that runs another command inside it holds discovery until the outer one ends.
     @Test
-    @DisplayName("A nested command holds discovery until the outer command ends")
-    fun aNestedCommandHoldsDiscoveryUntilTheOuterCommandEnds() {
+    @DisplayName("Mapping changes during a command are handled once after it (nested command)")
+    fun mappingChangesDuringACommandAreHandledOnceAfterItNestedCommand() {
         val top = workingCopy("top")
         val extra = workingCopy("extra")
         probe.startWith(cvsMapping(top))
