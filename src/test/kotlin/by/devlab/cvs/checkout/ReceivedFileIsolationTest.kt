@@ -131,8 +131,8 @@ class ReceivedFileIsolationTest {
     }
 
     @Test
-    @DisplayName("A failure on the last file leaves the command result readable")
-    fun aFailureOnTheLastFileLeavesTheCommandResultReadable() {
+    @DisplayName("A file that fails part-way does not disturb the next file (last file, command result readable)")
+    fun aFileThatFailsPartWayDoesNotDisturbTheNextFileLastFileCommandResultReadable() {
         behaviors["b.bin"] = Behavior.FailAfter(2)
         val stream = stream("a.bin" to "first".toByteArray(), "b.bin" to "second".toByteArray())
 
@@ -145,8 +145,8 @@ class ReceivedFileIsolationTest {
     }
 
     @Test
-    @DisplayName("A failing zero-length file does not disturb the next file")
-    fun aFailingZeroLengthFileDoesNotDisturbTheNextFile() {
+    @DisplayName("A file that fails part-way does not disturb the next file (zero-length file)")
+    fun aFileThatFailsPartWayDoesNotDisturbTheNextFileZeroLengthFile() {
         behaviors["empty.bin"] = Behavior.FailAfter(0)
         val stream = stream("empty.bin" to ByteArray(0), "b.bin" to "second".toByteArray())
 
@@ -159,8 +159,8 @@ class ReceivedFileIsolationTest {
     }
 
     @Test
-    @DisplayName("A failing text file read through a reader does not disturb the next file")
-    fun aFailingTextFileReadThroughAReaderDoesNotDisturbTheNextFile() {
+    @DisplayName("A file that fails part-way does not disturb the next file (text file read through a reader)")
+    fun aFileThatFailsPartWayDoesNotDisturbTheNextFileTextFileReadThroughAReader() {
         // An InputStreamReader fills its buffer from the stream; unbounded, it would swallow the next file's bytes.
         behaviors["a.txt"] = Behavior.FailTextAfter(2)
         val first = "line one\nline two\n".toByteArray()

@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Test
 class CheckoutProblemsDialogTest {
 
     @Test
-    @DisplayName("Dialog lists each problem line")
-    fun dialogListsEachProblemLine() {
+    @DisplayName("The user creates the project despite failed files (dialog text)")
+    fun theUserCreatesTheProjectDespiteFailedFilesDialogText() {
         val lines = listOf(
             "cvs checkout: could not receive module/файл.txt: Could not delete file C:\\wc\\module\\файл.txt",
             "cvs server: warning: something else",
@@ -28,8 +28,8 @@ class CheckoutProblemsDialogTest {
     }
 
     @Test
-    @DisplayName("Dialog names the server abort")
-    fun dialogNamesTheServerAbort() {
+    @DisplayName("A server abort is named in the question (dialog text)")
+    fun aServerAbortIsNamedInTheQuestionDialogText() {
         val abort = "cvs [checkout aborted]: EOF while looking for value in RCS file /repo/module/c.txt,v"
 
         val text = dialogText("module", CheckoutProblems(listOf(abort), abort))

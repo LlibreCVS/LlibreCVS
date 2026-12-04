@@ -39,8 +39,8 @@ class CheckoutHandlerGuardTest {
     }
 
     @Test
-    @DisplayName("An unexpected exception still reaches the final step")
-    fun anUnexpectedExceptionStillReachesTheFinalStep() {
+    @DisplayName("An unexpected failure still reaches the final step (exception)")
+    fun anUnexpectedFailureStillReachesTheFinalStepException() {
         // CommandCvsHandler.runOperation reports an ordinary exception with LOG.error, which stays (decision 17).
         val logged = mutableListOf<Throwable?>()
         val tolerant = object : LoggedErrorProcessor() {
