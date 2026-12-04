@@ -14,31 +14,23 @@ import by.devlab.cvs.branches.isCancelled
 import by.devlab.cvs.changeset.ChangesetJoins.Direction
 import by.devlab.cvs.changeset.ChangesetJoins.Join
 import com.intellij.cvsSupport2.CvsUtil
-import com.intellij.cvsSupport2.actions.update.UpdateSettings
-import com.intellij.cvsSupport2.application.CvsEntriesManager
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import com.intellij.cvsSupport2.config.CvsConfiguration
 import com.intellij.cvsSupport2.connections.CvsRootParser
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.cvsSupport2.cvshandlers.CvsUpdatePolicy
 import com.intellij.cvsSupport2.cvsoperations.cvsMessages.CvsMessagesAdapter
-import com.intellij.cvsSupport2.cvsoperations.dateOrRevision.RevisionOrDate
 import com.intellij.cvsSupport2.updateinfo.UpdatedFilesProcessor
-import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.update.UpdatedFiles
-import com.intellij.openapi.vfs.LocalFileSystem
-import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.vcsUtil.VcsUtil
-import org.netbeans.lib.cvsclient.admin.Entries
 import org.netbeans.lib.cvsclient.admin.Entry
 import org.netbeans.lib.cvsclient.command.KeywordSubstitution
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -220,7 +212,8 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
             val error = try {
                 join(step, updated, messages, started)
             } finally {
-                restoreOptions(step.file, before)
+                // Decision 6: none when the file had no entry; a -kb entry is never touched.
+                KeywordOptions.restore(mapOf(step.file to before?.options.orEmpty()))
             }
             if (error != null && started.get() == 0 && !ran) return RootResult(rootError = error, failedFiles = failedFiles)
             ran = true
@@ -242,7 +235,7 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
                 val message = messages.joinToString("; ").ifEmpty { ALREADY_CONTAINS }
                 // `update -kk` re-fetched the file with compressed keywords: fetch it again with its own option.
                 val problem = if (normalized(step.file) !in modified && after != null && Files.isRegularFile(step.file)) {
-                    reexpand(step.file)
+                    KeywordOptions.reexpand(project, listOf(step.file))[step.file]
                 } else {
                     null
                 }
@@ -271,76 +264,6 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
         return CvsRunner.run(project, handler, onMessage = { line -> line.trim().takeUnless { TAGGED_TEXT.matches(it) }?.let { messages += it } })
     }
 
-    /**
-     * Moves [file] aside and fetches it again with a plain `update` (decision 18), so its keywords expand. When the
-     * fetch fails or is cancelled the file is moved back, so it is never lost; returns what went wrong, or null.
-     */
-    private fun reexpand(file: Path): String? {
-        val aside = file.resolveSibling(".#${file.fileName}.librecvs-${System.nanoTime()}")
-        try {
-            // A rename also works for a read-only file, which Windows does not let delete.
-            Files.move(file, aside)
-        } catch (e: IOException) {
-            return "$KEYWORDS_COMPRESSED: ${e.message ?: e.javaClass.simpleName}"
-        }
-        var fetched = false
-        try {
-            refreshFolder(file)
-            val readOnly = CvsConfiguration.getInstance(project).MAKE_NEW_FILES_READONLY
-            val settings = FileUpdateSettings(null, null, null, readOnly)
-            val handler = CommandCvsHandler.createUpdateHandler(arrayOf(VcsUtil.getFilePath(file.toFile(), false)), settings, project, UpdatedFiles.create())
-            val error = CvsRunner.run(project, handler)
-            fetched = error == null && Files.isRegularFile(file)
-            return if (fetched) null else "$KEYWORDS_COMPRESSED: ${error ?: "CVS did not fetch the file"}"
-        } finally {
-            ProgressManager.getInstance().executeNonCancelableSection {
-                try {
-                    if (fetched) {
-                        aside.toFile().setWritable(true)
-                        Files.deleteIfExists(aside)
-                    } else {
-                        Files.move(aside, file, StandardCopyOption.REPLACE_EXISTING)
-                        refreshFolder(file)
-                    }
-                } catch (e: IOException) {
-                    LOG.warn("Could not clean up $aside after fetching $file again", e)
-                }
-            }
-        }
-    }
-
-    /** Makes the IDE see [file]'s folder as it is on disk: OpenCVS tells the server about files from the VFS. */
-    private fun refreshFolder(file: Path) {
-        LocalFileSystem.getInstance().refreshAndFindFileByNioFile(file.parent)?.let { VfsUtil.markDirtyAndRefresh(false, false, true, it) }
-    }
-
-    /**
-     * Puts [before]'s options back in [file]'s `CVS/Entries` line (decision 6): none when the file had no entry; a
-     * `-kb` entry is never touched. Also under a cancelled indicator.
-     */
-    private fun restoreOptions(file: Path, before: Entry?) {
-        ProgressManager.getInstance().executeNonCancelableSection {
-            val after = entry(file) ?: return@executeNonCancelableSection
-            val options = before?.options.orEmpty()
-            val current = after.options.orEmpty()
-            if (current == options || current == BINARY) return@executeNonCancelableSection
-            val fields = after.toString().split('/').toMutableList()
-            fields[4] = options
-            try {
-                // The lock OpenCVS's own batch write of CVS/Entries takes.
-                synchronized(Entries::class.java) {
-                    CvsUtil.saveEntryForFile(file.toFile(), Entry.createEntryForLine(fields.joinToString("/")))
-                }
-            } catch (e: IOException) {
-                LOG.warn("Could not restore the keyword option of $file", e)
-                return@executeNonCancelableSection
-            }
-            LocalFileSystem.getInstance().refreshAndFindFileByNioFile(file.parent)?.let {
-                CvsEntriesManager.getInstance().clearCachedEntriesFor(it)
-            }
-        }
-    }
-
     /** [file]'s `CVS/Entries` entry read from disk, or null. */
     private fun entry(file: Path): Entry? = try {
         CvsUtil.getEntriesIn(file.parent.toFile())?.getEntry(file.fileName.toString())
@@ -356,25 +279,6 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
         module.isEmpty() -> path
         path.startsWith("$module/") -> path.substring(module.length + 1)
         else -> null
-    }
-
-    /** The settings of one file's update: `-j branch1 [-j branch2]` when given, [keywords], sticky tags kept. */
-    private class FileUpdateSettings(
-        private val branch1: String?,
-        private val branch2: String?,
-        private val keywords: KeywordSubstitution?,
-        private val readOnly: Boolean,
-    ) : UpdateSettings {
-        override fun getPruneEmptyDirectories(): Boolean = true
-        override fun getBranch1ToMergeWith(): String? = branch1
-        override fun getBranch2ToMergeWith(): String? = branch2
-        override fun getResetAllSticky(): Boolean = false
-        override fun getDontMakeAnyChanges(): Boolean = false
-        override fun getCreateDirectories(): Boolean = true
-        override fun getCleanCopy(): Boolean = false
-        override fun getRevisionOrDate(): RevisionOrDate = RevisionOrDate.EMPTY
-        override fun getKeywordSubstitution(): KeywordSubstitution? = keywords
-        override fun getMakeNewFilesReadOnly(): Boolean = readOnly
     }
 
     companion object {
@@ -393,12 +297,8 @@ class ChangesetMerger(private val project: Project, private val prompts: BranchP
         /** The report of a root a cancel interrupted after a join of its files had started (decision 13). */
         const val PARTLY_MERGED = "may be partly merged"
 
-        private const val BINARY = "-kb"
-
         /** A tagged-text line of the CVS protocol (`+updated`, `text U`, `fname a.txt`, `newline`, `-updated`). */
         private val TAGGED_TEXT = Regex("[+-][a-z]+|(text|fname|date|rev)( .*)?|newline")
-
-        private val LOG = logger<ChangesetMerger>()
 
         /** The report of a root a cancel interrupted before a join of its files had started. */
         const val NOTHING_MERGED = "nothing was merged"

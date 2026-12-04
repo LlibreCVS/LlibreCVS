@@ -339,6 +339,32 @@ class MergeBranchesTest {
         assertFalse(lines.any { it.startsWith("<<<<<<<") }, "$lines")
     }
 
+    // Review focus: only merged files keep -kk (owner decision 29); a binary file stays -kb, a local edit stays.
+    @Test
+    @DisplayName("Untouched files keep their keyword options")
+    fun untouchedFilesKeepTheirKeywordOptions() {
+        val (a, b) = roots("kk-scope", listOf("BR_FIX"), one = "\$Revision\$\none\n", binary = true, two = "\$Revision\$\ntwo\n")
+        commit(a, "BR_FIX", ONE, "\$Revision\$\none\nfix\n")
+        commit(b, "BR_FIX", ONE, "\$Revision\$\none\nfix\n")
+        TestData.edit(b.resolve(TWO), "\$Revision: 1.1.1.1 \$\ntwo\nalice's edit\n".toByteArray())
+        refreshed(project.get())
+
+        val report = merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a, b))
+
+        println(report?.text())
+        assertEquals(listOf(module(a), module(b)), report!!.switched)
+        assertTrue(report.failed.isEmpty() && report.conflicts.isEmpty(), report.text())
+        for (root in listOf(a, b)) {
+            assertEquals("-kk", session.keywordSubstitution(root.resolve(ONE)), "merged $ONE of $root")
+            assertEquals("", session.keywordSubstitution(root.resolve(TWO)), "untouched $TWO of $root")
+            assertEquals("-kb", session.keywordSubstitution(root.resolve(BIN)), "untouched $BIN of $root")
+            assertArrayEquals(byteArrayOf(0, 1, 2, 3, 4), Files.readAllBytes(root.resolve(BIN)))
+        }
+        assertEquals("\$Revision: 1.1.1.1 \$\ntwo\n", text(a, TWO), "keywords expand again in the untouched file")
+        assertEquals("\$Revision: 1.1.1.1 \$\ntwo\nalice's edit\n", text(b, TWO), "the local edit stays")
+        assertEquals(mapOf(ONE to session.revision(a.resolve(ONE))), MergeService.getInstance(project.get()).unfinished(a)?.files)
+    }
+
     // Review focus: a cancel before the first root moves no snapshot tag and records no merge.
     @Test
     @DisplayName("Merge cancelled before any root")
@@ -481,13 +507,19 @@ class MergeBranchesTest {
      * Two modules `<prefix>-a` and `<prefix>-b` with [ONE] (holding [one]) and [TWO], [branches] made on both, checked
      * out side by side as alice, mapped to CVS, with both lists remembered as [branches].
      */
-    private fun roots(prefix: String, branches: List<String>, one: String = "one\n", binary: Boolean = false): Pair<Path, Path> {
+    private fun roots(
+        prefix: String,
+        branches: List<String>,
+        one: String = "one\n",
+        binary: Boolean = false,
+        two: String = "two\n",
+    ): Pair<Path, Path> {
         session.useEncoding(Charsets.UTF_8)
         val parent = session.newDirectory("$prefix-wc")
         val roots = listOf("$prefix-a", "$prefix-b").map { module ->
             val seed = session.newDirectory("$module-seed")
             TestData.write(seed.resolve(ONE), one.toByteArray())
-            TestData.write(seed.resolve(TWO), "two\n".toByteArray())
+            TestData.write(seed.resolve(TWO), two.toByteArray())
             if (binary) TestData.write(seed.resolve(BIN), byteArrayOf(0, 1, 2, 3, 4))
             session.importModule("alice", seed, module, binaryExtensions = if (binary) listOf("bin") else emptyList())
             branches.forEach { session.branch(module, it) }
