@@ -49,7 +49,7 @@ class ChangesetMergeTest {
         const val NEW = "new.txt"
 
         /** Longer than a CVS date's resolution (one second), so that commits fall in different seconds. */
-        const val PAUSE = 2_100L
+        const val PAUSE = 1_100L
     }
 
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
