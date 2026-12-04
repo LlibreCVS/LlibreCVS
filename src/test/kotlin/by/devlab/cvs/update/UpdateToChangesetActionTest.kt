@@ -96,6 +96,9 @@ class UpdateToChangesetActionTest {
         }
 
         val other = root("other")
+        scenario("Update action disabled on a branch or tag working copy") {
+            assertTrue(enabled(second), "a second root on the trunk")
+        }
         session.branch(other.fileName.toString(), "BR_OTHER")
         session.updateWith(project.get(), other, UpdateOptions(branch = "BR_OTHER"))
         scenario("Update action disabled on a branch or tag working copy") {
@@ -155,6 +158,25 @@ class UpdateToChangesetActionTest {
         assertEquals(BranchState.TRUNK, BranchState.read(foreign))
         assertTrue(text.contains("Updated: ${a.fileName}, ${b.fileName}") || text.contains("Updated: ${b.fileName}, ${a.fileName}"), text)
         assertFalse(text.contains("foreign"), text)
+    }
+
+    // The action's folder branch: only the chosen folder is updated (test-diet-changesets design decision 8, corrected).
+    @Test
+    @DisplayName("Folder scope leaves other files unchanged")
+    fun folderScopeLeavesOtherFilesUnchanged() {
+        val root = root("folder")
+        edit(root, "one, changeset\n", "the changeset")
+        Thread.sleep(PAUSE)
+        edit(root, "one, later\n", "a later edit")
+        val folder = root.resolve("dir")
+
+        val notification = perform(changeset(root, "the changeset"), UpdateScopeSource { _, _, _ -> UpdateScope.Folder(folder) })
+
+        val text = "${notification!!.title}\n${notification.content}"
+        assertTrue(text.contains("Updated: ${root.fileName}/dir"), text)
+        assertEquals(BranchKind.DATE, BranchState.read(folder).kind, "the folder is sticky on the date")
+        assertEquals(BranchState.TRUNK, BranchState.read(root))
+        assertEquals("one, later\n", text(root), "the file outside the folder keeps its latest revision")
     }
 
     // Code review: a mapped folder above several checkouts is not a root; its working copies are (decision 17).

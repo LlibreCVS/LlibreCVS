@@ -12,8 +12,8 @@ import org.junit.jupiter.params.provider.MethodSource
 
 /**
  * Capability repository-tags (design decisions 2-5, 10, 13, 14): the pure tag index built from the symbolic names
- * `rlog -h` reports per file, the row text of a commit, a module reload and the repository path of an RCS file (the
- * in-place move after tagging is proved by [RepositoryTagsUpdateTest]).
+ * `rlog -h` reports per file, the row text of a commit, the in-place move after tagging, a module reload and the
+ * repository path of an RCS file.
  */
 class TagIndexTest {
 
@@ -32,6 +32,36 @@ class TagIndexTest {
     @DisplayName("Row text")
     fun rowText(row: Row) {
         assertEquals(row.text, TagIndex.build(row.names).rowText(row.commit))
+    }
+
+    // The in-place move after tagging (case of the scenario; RepositoryTagsUpdateTest proves it end to end): other
+    // tags of the old revision and tags of files outside the tagging stay.
+    @Test
+    @DisplayName("Moved week tag leaves the older commit")
+    fun move() {
+        val index = TagIndex.build(mapOf("m/a.txt" to listOf("TEST" to "1.2", "PROD" to "1.2"), "m/b.txt" to listOf("TEST" to "1.1")))
+
+        val moved = index.moved("TEST", mapOf("m/a.txt" to "1.3"))
+
+        assertEquals(listOf("PROD"), moved.tagsOf("m/a.txt", "1.2"))
+        assertEquals(listOf("TEST"), moved.tagsOf("m/a.txt", "1.3"))
+        assertEquals(listOf("TEST"), moved.tagsOf("m/b.txt", "1.1"))
+        // The original snapshot is never changed: the EDT may be reading it.
+        assertEquals(listOf("PROD", "TEST"), index.tagsOf("m/a.txt", "1.2"))
+    }
+
+    // The in-place addition without a move (case of the scenario): a file that carries the tag keeps it, a file
+    // without it gets it.
+    @Test
+    @DisplayName("Tag not moved stays where it was")
+    fun noMove() {
+        val index = TagIndex.build(mapOf("m/a.txt" to listOf("TEST" to "1.2"), "m/b.txt" to emptyList()))
+
+        val added = index.added("TEST", mapOf("m/a.txt" to "1.3", "m/b.txt" to "1.4"))
+
+        assertEquals(listOf("TEST"), added.tagsOf("m/a.txt", "1.2"))
+        assertEquals(emptyList<String>(), added.tagsOf("m/a.txt", "1.3"))
+        assertEquals(listOf("TEST"), added.tagsOf("m/b.txt", "1.4"))
     }
 
     @Test

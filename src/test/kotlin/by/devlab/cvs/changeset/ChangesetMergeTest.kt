@@ -352,7 +352,25 @@ class ChangesetMergeTest {
     @Test
     @DisplayName("Declined confirmation changes nothing; Changes in other files are not asked about; Confirmed merge keeps the local edit")
     fun confirmationOfUncommittedChanges() {
-        val (root, changeset) = trunkWithChangeset("confirm")
+        val module = module("confirm", one = lines())
+        val root = copy(module, "confirm-m")
+        val other = copy(module, "confirm-other")
+        val trunk = copy(module, "confirm-trunk")
+        edit(trunk, ONE, lines(2 to "L2 changeset"), "the changeset")
+        refreshed(project.get())
+        val changeset = changeset(trunk, "the changeset")
+        prompts.confirmMerge = false
+
+        TestData.edit(other.resolve(TWO), "two, local\n".toByteArray())
+        val onlyOther = merger().run(changeset, Direction.MERGE, listOf(other))!!
+
+        println(onlyOther.text())
+        scenario("Changes in other files are not asked about") {
+            assertEquals(emptyList<String>(), prompts.asked)
+            assertEquals(lines(2 to "L2 changeset").lines().drop(1), text(other, ONE).lines().drop(1))
+            assertEquals("two, local\n", text(other, TWO))
+        }
+
         TestData.edit(root.resolve(ONE), lines(4 to "L4 local").toByteArray())
         TestData.edit(root.resolve(TWO), "two, local\n".toByteArray())
         val before = contents(root)

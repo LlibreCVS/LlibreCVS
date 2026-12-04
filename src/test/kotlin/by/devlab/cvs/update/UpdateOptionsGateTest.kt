@@ -80,11 +80,7 @@ class UpdateOptionsGateTest {
     private class History(val root: Path, val between: Instant)
 
     private fun history(module: String): History {
-        val seed = session.newDirectory("$module-seed")
-        TestData.write(seed.resolve(FILE), "first\n".toByteArray())
-        session.importModule("alice", seed, module)
-        val root = session.checkout("alice", module, session.newDirectory("$module-wc"))
-        session.mapToCvs(project.get(), root)
+        val root = checkout(module)
         Thread.sleep(1_100)
         TestData.edit(root.resolve(FILE), "second\n".toByteArray())
         session.commit(project.get(), listOf(root.resolve(FILE)), "second")
