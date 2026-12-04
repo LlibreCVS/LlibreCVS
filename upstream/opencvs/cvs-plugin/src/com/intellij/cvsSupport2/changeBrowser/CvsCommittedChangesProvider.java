@@ -2,6 +2,8 @@
 package com.intellij.cvsSupport2.changeBrowser;
 
 import com.intellij.CvsBundle;
+// LibreCVS upstream-patch: the tags of the Repository view (repository-tags).
+import by.devlab.cvs.history.RepositoryTags;
 import com.intellij.cvsSupport2.CvsUtil;
 import com.intellij.cvsSupport2.application.CvsEntriesManager;
 import com.intellij.cvsSupport2.connections.CvsEnvironment;
@@ -202,7 +204,10 @@ public class CvsCommittedChangesProvider implements CachingCommittedChangesProvi
     final CvsRepositoryLocation cvsLocation = (CvsRepositoryLocation)location;
     final String module = cvsLocation.getModuleName();
     final VirtualFile rootFile = cvsLocation.getRootFile();
-    return loadCommittedChanges(settings, module, cvsLocation.getEnvironment(), rootFile);
+    final List<CvsChangeList> result = loadCommittedChanges(settings, module, cvsLocation.getEnvironment(), rootFile);
+    // LibreCVS upstream-patch: read the tags of the module for the Repository view (repository-tags).
+    RepositoryTags.getInstance(myProject).historyLoaded(cvsLocation.getEnvironment(), module);
+    return result;
   }
 
   @Override
@@ -249,6 +254,8 @@ public class CvsCommittedChangesProvider implements CachingCommittedChangesProvi
       else if (executionResult.hasErrors()) {
         throw executionResult.composeError();
       }
+      // LibreCVS upstream-patch: read the tags of the module for the Repository view (repository-tags).
+      RepositoryTags.getInstance(myProject).historyLoaded(connectionSettings, module);
     }
     finally {
       consumer.finished();
