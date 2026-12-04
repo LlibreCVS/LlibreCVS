@@ -10,6 +10,7 @@ import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.diff.impl.patch.ApplyPatchStatus
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.FilePath
@@ -19,6 +20,7 @@ import com.intellij.openapi.vcs.changes.shelf.ShelveChangesManager
 import com.intellij.openapi.vcs.changes.shelf.ShelvedChangeList
 import org.netbeans.lib.cvsclient.admin.Entry
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 
 private val LOG = logger<ShelvedSwitch>()
@@ -44,14 +46,18 @@ internal class ShelvedSwitch(
     /** The shelves of one Shelve and Switch; empty when no modified file lies under the switched paths. */
     class Handle(val shelves: List<Shelf>)
 
-    /** The result of [shelve]: the [handle], or the [error] that stopped the shelving. */
-    data class Shelved(val handle: Handle?, val error: String?)
+    /**
+     * The result of [shelve]: the [handle], or the [error] or the cancel ([cancelled]) that stopped the shelving, with
+     * one note per shelf written before it that stays on the shelf.
+     */
+    data class Shelved(val handle: Handle?, val error: String?, val cancelled: Boolean = false, val notes: List<String> = emptyList())
 
     /**
      * What Shelve and Switch adds to an action's report: the roots that [failed] because shelving or reverting failed
-     * (then no root was updated), and one note per shelf.
+     * (then no root was updated), one note per shelf, and whether a cancel while shelving or reverting ended it before
+     * any update ([cancelled]; the edits are then back or named in the notes).
      */
-    data class Outcome(val failed: List<Pair<String, String>>, val notes: List<String>)
+    data class Outcome(val failed: List<Pair<String, String>>, val notes: List<String>, val cancelled: Boolean = false)
 
     /**
      * Runs [updates] (the updates of [steps], the roots or folders to switch to [target]) with the modified files under
@@ -61,9 +67,13 @@ internal class ShelvedSwitch(
      */
     fun around(target: SwitchTarget, steps: List<BranchSwitcher.Step>, updates: () -> Unit): Outcome {
         val shelved = shelve(steps.map { it.root }, target)
-        val handle = shelved.handle ?: return Outcome(steps.map { it.name to "could not shelve: ${shelved.error}" }, emptyList())
+        if (shelved.cancelled) return Outcome(emptyList(), shelved.notes, cancelled = true)
+        val handle = shelved.handle ?: return Outcome(steps.map { it.name to "could not shelve: ${shelved.error}" }, shelved.notes)
         val revertError = try {
             revert(handle)
+        } catch (_: ProcessCanceledException) {
+            // A cancel while reverting: the edits come back and the report keeps the notes (shelve-switch-cancel).
+            return Outcome(emptyList(), restoreNonCancellable(handle), cancelled = true)
         } catch (e: Throwable) {
             restoreNonCancellable(handle)
             throw e
@@ -102,22 +112,46 @@ internal class ShelvedSwitch(
             .filterValues { it.isNotEmpty() }
         val base = "LibreCVS: before ${target.verb.lowercase()} to ${target.text}"
         val shelves = ArrayList<Shelf>()
+        // The disk content of each shelved file when its shelf was written: a shelf is taken back only while it holds.
+        val held = HashMap<FilePath, ByteArray?>()
         return try {
             for ((list, changes) in byList) {
                 val name = if (byList.size > 1) "$base (${list.name})" else base
                 val files = changes.mapNotNull { it.afterRevision?.file }
+                files.forEach { held[it] = content(it) }
                 shelves += Shelf(name, shelve(changes, name), list.id, files)
             }
             Shelved(Handle(shelves), null)
+        } catch (_: ProcessCanceledException) {
+            // A cancel while shelving changes nothing, like a failure (shelve-switch-cancel).
+            Shelved(null, null, cancelled = true, notes = takeBack(shelves, held))
         } catch (e: Exception) {
             if (e is ControlFlowException) throw e
             LOG.warn("Could not shelve the changes before a switch to ${target.text}", e)
-            // The shelves already written are taken off the shelf again: their files are untouched, so the unshelve
-            // finds the edits in place and recycles the shelf, and nothing is left behind (decision 10).
-            if (shelves.isNotEmpty()) restoreNonCancellable(Handle(shelves))
-            Shelved(null, e.message ?: e.toString())
+            Shelved(null, e.message ?: e.toString(), notes = takeBack(shelves, held))
         }
     }
+
+    /**
+     * Takes the [shelves] written before a failure or a cancel off the shelf again (decision 10): a shelf whose files
+     * all still hold the content they had when it was written ([held]) is unshelved, which finds the edits in place
+     * and recycles it, so nothing is left behind. Any other shelf stays, and its note (returned) says to unshelve it.
+     */
+    private fun takeBack(shelves: List<Shelf>, held: Map<FilePath, ByteArray?>): List<String> {
+        val (intact, changed) = shelves.partition { shelf ->
+            shelf.files.all { file -> held[file]?.let { before -> content(file)?.contentEquals(before) } == true }
+        }
+        if (intact.isNotEmpty()) restoreNonCancellable(Handle(intact))
+        return changed.map { "Shelved as '${it.name}': $KEPT" }
+    }
+
+    /** The disk content of [file], or null when it cannot be read. */
+    private fun content(file: FilePath): ByteArray? =
+        try {
+            Files.readAllBytes(file.ioFile.toPath())
+        } catch (_: IOException) {
+            null
+        }
 
     /**
      * Returns the shelved files of [handle] to their base revisions on the calling thread (OpenCVS's restore handler,
@@ -126,14 +160,17 @@ internal class ShelvedSwitch(
     fun revert(handle: Handle): String? {
         val files = handle.shelves.flatMap { it.files }.distinct()
         if (files.isEmpty()) return null
-        val error = try {
-            CvsRunner.run(project, CommandCvsHandler.createRestoreFilesHandler(files.toTypedArray(), CvsConfiguration.getInstance(project)))
-        } catch (e: Exception) {
-            if (e is ControlFlowException) throw e
-            e.message ?: e.toString()
+        // Reloaded also after a cancel, so that the restore that follows sees the disk (shelve-switch-cancel).
+        try {
+            return try {
+                CvsRunner.run(project, CommandCvsHandler.createRestoreFilesHandler(files.toTypedArray(), CvsConfiguration.getInstance(project)))
+            } catch (e: Exception) {
+                if (e is ControlFlowException) throw e
+                e.message ?: e.toString()
+            }
+        } finally {
+            files.mapNotNull { it.parentPath?.ioFile?.toPath() }.distinct().forEach { CvsRunner.refresh(project, it) }
         }
-        files.mapNotNull { it.parentPath?.ioFile?.toPath() }.distinct().forEach { CvsRunner.refresh(project, it) }
-        return error
     }
 
     /**
@@ -178,6 +215,11 @@ internal class ShelvedSwitch(
             LOG.warn("Could not finish restoring the shelved files", e)
         }
         return notes
+    }
+
+    companion object {
+        /** The note of a shelf a cancel or failure left on the shelf because its files changed (shelve-switch-cancel). */
+        const val KEPT = "kept on the shelf; unshelve it to restore the edits"
     }
 
     /** Writes the open documents of [files] to disk: the unshelve may have applied an edit to a document only. */

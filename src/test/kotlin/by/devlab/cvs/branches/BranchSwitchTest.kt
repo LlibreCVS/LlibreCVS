@@ -544,6 +544,114 @@ class BranchSwitchTest {
     }
 
     @Test
+    @DisplayName("Cancel while shelving leaves no shelf")
+    fun cancelWhileShelvingLeavesNoShelf() {
+        val (a, b) = roots("cancel-shelve", branches = listOf("BR_RELEASE"))
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        // Two change lists, so two shelves: the cancel comes while the second one is written.
+        val lists = changeListsTaken(a)
+        lists.moveChangesTo(lists.addChangeList("Second", null), lists.getChange(BranchFixtures.virtualFile(a.resolve(TWO)))!!)
+        val manager = ShelveChangesManager.getInstance(project.get())
+        val activeBefore = manager.shelvedChangeLists.map { it.description }
+        val before = (session.workingFiles(a) + session.workingFiles(b)).associateWith { Files.getLastModifiedTime(it) to Files.readString(it) }
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+        var calls = 0
+        val cancelOnSecond = ShelvedSwitch(project.get()) { changes, name ->
+            if (++calls == 2) {
+                ProgressManager.getInstance().progressIndicator!!.cancel()
+                ProgressManager.checkCanceled()
+            }
+            manager.shelveChanges(changes, name, false)
+        }
+
+        val (report, notification) = notified {
+            runCancellable(com.intellij.openapi.progress.util.ProgressIndicatorBase()) {
+                BranchSwitcher(project.get(), prompts, cancelOnSecond).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+            }
+        }
+
+        val text = shown(notification)
+        println("$text\nactive: ${manager.shelvedChangeLists.map { it.description }}")
+        assertEquals(2, calls)
+        assertEquals(before, (session.workingFiles(a) + session.workingFiles(b)).associateWith { Files.getLastModifiedTime(it) to Files.readString(it) })
+        assertSticky(a, "")
+        assertSticky(b, "")
+        assertEquals(listOf(a.fileName.toString() to "cancelled", b.fileName.toString() to "cancelled"), report!!.skipped)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (manager.shelvedChangeLists.map { it.description } != activeBefore && System.nanoTime() < deadline) Thread.sleep(100)
+        assertEquals(activeBefore, manager.shelvedChangeLists.map { it.description }, "no shelf is left on the shelf")
+    }
+
+    @Test
+    @DisplayName("Cancel while shelving keeps a shelf whose files changed")
+    fun cancelWhileShelvingKeepsAShelfWhoseFilesChanged() {
+        val (a, b) = roots("cancel-kept", branches = listOf("BR_RELEASE"))
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        val lists = changeListsTaken(a)
+        lists.moveChangesTo(lists.addChangeList("Second", null), lists.getChange(BranchFixtures.virtualFile(a.resolve(TWO)))!!)
+        val manager = ShelveChangesManager.getInstance(project.get())
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+        val first = "LibreCVS: before switch to BR_RELEASE (Changes)"
+        var calls = 0
+        // The second call finds one.txt (shelved by the first) no longer holding its edit, then the cancel comes.
+        val changeThenCancel = ShelvedSwitch(project.get()) { changes, name ->
+            if (++calls == 2) {
+                Files.writeString(a.resolve(ONE), "one\n")
+                ProgressManager.getInstance().progressIndicator!!.cancel()
+                ProgressManager.checkCanceled()
+            }
+            manager.shelveChanges(changes, name, false)
+        }
+
+        val (report, notification) = notified {
+            runCancellable(com.intellij.openapi.progress.util.ProgressIndicatorBase()) {
+                BranchSwitcher(project.get(), prompts, changeThenCancel).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+            }
+        }
+
+        val text = shown(notification)
+        println("$text\nactive: ${manager.shelvedChangeLists.map { it.description }}")
+        assertEquals(2, calls)
+        assertSticky(a, "")
+        assertSticky(b, "")
+        assertEquals(listOf(a.fileName.toString() to "cancelled", b.fileName.toString() to "cancelled"), report!!.skipped)
+        assertTrue(first in manager.shelvedChangeLists.map { it.description }, "the first shelf stays on the shelf")
+        assertEquals(listOf("Shelved as '$first': ${ShelvedSwitch.KEPT}"), report.notes)
+        assertTrue(text.contains("Shelved as '$first': ${ShelvedSwitch.KEPT}"), text)
+    }
+
+    @Test
+    @DisplayName("Cancel while reverting keeps the restore notes")
+    fun cancelWhileRevertingKeepsTheRestoreNotes() {
+        val (a, b) = roots("cancel-revert", branches = listOf("BR_RELEASE"))
+        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
+        // The cancel comes right after the shelf is written, so the revert's CVS command runs cancelled.
+        val shelf = ShelvedSwitch(project.get()) { changes, name ->
+            ShelveChangesManager.getInstance(project.get()).shelveChanges(changes, name, false)
+                .also { ProgressManager.getInstance().progressIndicator!!.cancel() }
+        }
+
+        val (report, notification) = notified {
+            runCancellable(com.intellij.openapi.progress.util.ProgressIndicatorBase()) {
+                BranchSwitcher(project.get(), prompts, shelf).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+            }
+        }
+
+        val text = shown(notification)
+        println(text)
+        assertSticky(a, "")
+        assertSticky(b, "")
+        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+        assertEquals(emptyList<String>(), report!!.switched)
+        assertEquals(listOf(a.fileName.toString() to "cancelled", b.fileName.toString() to "cancelled"), report.skipped)
+        assertEquals(listOf("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), report.notes)
+        assertTrue(text.contains("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), text)
+    }
+
+    @Test
     @DisplayName("Revert failure brings the edits back")
     fun revertFailureBringsTheEditsBack() {
         val (a, b) = roots("shelve-revert", branches = listOf("BR_RELEASE"))
