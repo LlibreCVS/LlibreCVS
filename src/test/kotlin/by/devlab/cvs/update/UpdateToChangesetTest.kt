@@ -50,6 +50,7 @@ class UpdateToChangesetTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
     private val prompts = TestPrompts()
 
+    // Review focus: update -D restores a file removed after the changeset from the Attic.
     @Test
     @DisplayName("Selected changeset present and later commits absent")
     fun selectedChangesetPresentAndLaterCommitsAbsent() {
@@ -58,13 +59,17 @@ class UpdateToChangesetTest {
         Thread.sleep(PAUSE)
         edit(root, ONE, "one, later\n", "a later edit")
         add(root, NEW, "new, later\n", "a later file")
+        session.removeAndCommit(project.get(), root.resolve(TWO), "a later removal")
 
         val report = switcher().switch(SwitchTarget.Date(cutoff(root, "the changeset")), listOf(root))
 
         println(report?.text())
-        assertEquals("one, changeset\n", text(root, ONE))
-        assertFalse(Files.exists(root.resolve(NEW)), "the later-added file is gone")
-        assertEquals(listOf(root.fileName.toString()), report!!.switched)
+        scenario("Selected changeset present and later commits absent") {
+            assertEquals("one, changeset\n", text(root, ONE))
+            assertFalse(Files.exists(root.resolve(NEW)), "the later-added file is gone")
+            assertEquals("two\n", text(root, TWO), "the later-removed file is back")
+            assertEquals(listOf(root.fileName.toString()), report!!.switched)
+        }
     }
 
     @Test
@@ -108,6 +113,7 @@ class UpdateToChangesetTest {
         assertEquals("one, later\n", text(root, ONE))
     }
 
+    // Design decision 17: only the changes inside the chosen folder are confirmed.
     @Test
     @DisplayName("Folder scope leaves other files unchanged")
     fun folderScopeLeavesOtherFilesUnchanged() {
@@ -116,28 +122,20 @@ class UpdateToChangesetTest {
         Thread.sleep(PAUSE)
         edit(root, TWO, "two, later\n", "a later edit")
         edit(root, ONE, "one, later\n", "a later edit outside")
+        val outsideRevision = session.revision(root.resolve(ONE))
+        TestData.edit(root.resolve(ONE), "one, alice's edit\n".toByteArray())
 
         val report = switcher().switch(SwitchTarget.Date(cutoff(root, "the changeset")), listOf(root.resolve("dir")))
 
         println(report?.text())
-        assertEquals("two, changeset\n", text(root, TWO))
-        assertEquals("one, later\n", text(root, ONE))
-        assertEquals(BranchState.TRUNK, BranchState.read(root))
-        assertEquals(listOf("${root.fileName}/dir"), report!!.switched)
-    }
-
-    // Review focus: update -D restores a file removed after the changeset from the Attic.
-    @Test
-    @DisplayName("File removed after the changeset comes back")
-    fun fileRemovedAfterTheChangesetComesBack() {
-        val root = root("comeback")
-        edit(root, ONE, "one, changeset\n", "the changeset")
-        Thread.sleep(PAUSE)
-        session.removeAndCommit(project.get(), root.resolve(TWO), "a later removal")
-
-        switcher().switch(SwitchTarget.Date(cutoff(root, "the changeset")), listOf(root))
-
-        assertEquals("two\n", text(root, TWO))
+        scenario("Folder scope leaves other files unchanged") {
+            assertEquals("two, changeset\n", text(root, TWO))
+            assertEquals(outsideRevision, session.revision(root.resolve(ONE)), "the file outside keeps its latest revision")
+            assertEquals("one, alice's edit\n", text(root, ONE), "the file outside keeps its uncommitted edit")
+            assertEquals(emptyList<String>(), prompts.asked, "the edit outside the folder is not asked about")
+            assertEquals(BranchState.TRUNK, BranchState.read(root))
+            assertEquals(listOf("${root.fileName}/dir"), report!!.switched)
+        }
     }
 
     // Review focus: a removal's (dead) revision time counts for the cut-off, and the file is absent afterwards.
@@ -159,7 +157,7 @@ class UpdateToChangesetTest {
 
     // Review focus, design decision 18: update -D without -r replaces a file's branch tag with the date.
     @Test
-    @DisplayName("File sticky on a branch in a trunk root ends at its trunk state")
+    @DisplayName("File sticky on a branch ends at its trunk state")
     fun fileStickyOnABranchInATrunkRootEndsAtItsTrunkState() {
         val root = root("branchfile")
         val module = root.fileName.toString()
@@ -223,20 +221,6 @@ class UpdateToChangesetTest {
         assertEquals("one, alice's edit\n", text(root, ONE))
         assertEquals(outsideTime, Files.getLastModifiedTime(root.resolve(ONE)), "the file outside the folder is never reverted")
         assertEquals(listOf("Shelved as 'LibreCVS: before update to the trunk as of ${cutoff.localText}': restored"), report!!.notes)
-    }
-
-    // Design decision 17: only the changes inside the chosen folder are confirmed.
-    @Test
-    @DisplayName("Changes outside the chosen folder are not confirmed")
-    fun changesOutsideTheChosenFolderAreNotConfirmed() {
-        val root = root("outside")
-        edit(root, TWO, "two, changeset\n", "the changeset")
-        TestData.edit(root.resolve(ONE), "one, alice's edit\n".toByteArray())
-
-        switcher().switch(SwitchTarget.Date(cutoff(root, "the changeset")), listOf(root.resolve("dir")))
-
-        assertEquals(emptyList<String>(), prompts.asked)
-        assertEquals("one, alice's edit\n", text(root, ONE))
     }
 
     @Test
@@ -347,41 +331,39 @@ class UpdateToChangesetTest {
         assertEquals("two, later\n", text(root, TWO))
     }
 
-    // Review focus, design decision 12: a root that turned out to be on a tag at run time is skipped, not updated.
+    // Review focus, design decision 12: a root that turned out to be on a tag or a branch at run time is skipped, not updated.
     @Test
-    @DisplayName("Root on a tag at run time is skipped")
-    fun rootOnATagAtRunTimeIsSkipped() {
-        val root = root("tagged")
-        val module = root.fileName.toString()
-        edit(root, ONE, "one, changeset\n", "the changeset")
-        val cutoff = cutoff(root, "the changeset")
-        session.tag(module, "RELEASE_1", "HEAD")
-        session.updateWith(project.get(), root, UpdateOptions(branch = "RELEASE_1"))
+    @DisplayName("Root that left the trunk is skipped")
+    fun rootThatLeftTheTrunkIsSkipped() {
+        val tagged = root("tagged")
+        val branched = root("branched")
+        val taggedModule = tagged.fileName.toString()
+        val branchedModule = branched.fileName.toString()
+        edit(tagged, ONE, "one, changeset\n", "the changeset")
+        val cutoff = cutoff(tagged, "the changeset")
+        session.tag(taggedModule, "RELEASE_1", "HEAD")
+        session.updateWith(project.get(), tagged, UpdateOptions(branch = "RELEASE_1"))
+        session.branch(branchedModule, "BR_SIDE")
+        session.updateWith(project.get(), branched, UpdateOptions(branch = "BR_SIDE"))
 
-        val report = switcher().switch(SwitchTarget.Date(cutoff), listOf(root))
+        val report = switcher().switch(SwitchTarget.Date(cutoff), listOf(tagged, branched))
 
-        assertEquals(listOf(module to "on tag RELEASE_1"), report!!.skipped)
-        assertEquals(BranchState(BranchKind.TAG, "RELEASE_1"), BranchState.read(root))
+        println(report?.text())
+        scenario("Root that left the trunk is skipped (tag)") {
+            assertEquals(taggedModule to "on tag RELEASE_1", report!!.skipped.single { it.first == taggedModule })
+            assertEquals(BranchState(BranchKind.TAG, "RELEASE_1"), BranchState.read(tagged))
+        }
+        scenario("Root that left the trunk is skipped (branch)") {
+            assertEquals(branchedModule to "on branch BR_SIDE", report!!.skipped.single { it.first == branchedModule })
+            assertEquals(BranchState(BranchKind.BRANCH, "BR_SIDE"), BranchState.read(branched))
+        }
+        scenario("Root that left the trunk is skipped") {
+            assertEquals(listOf(taggedModule, branchedModule), report!!.skipped.map { it.first }, "both roots and nothing else")
+        }
     }
 
     @Test
-    @DisplayName("Root on a branch at run time is skipped")
-    fun rootOnABranchAtRunTimeIsSkipped() {
-        val root = root("branched")
-        val module = root.fileName.toString()
-        edit(root, ONE, "one, changeset\n", "the changeset")
-        val cutoff = cutoff(root, "the changeset")
-        session.branch(module, "BR_SIDE")
-        session.updateWith(project.get(), root, UpdateOptions(branch = "BR_SIDE"))
-
-        val report = switcher().switch(SwitchTarget.Date(cutoff), listOf(root))
-
-        assertEquals(listOf(module to "on branch BR_SIDE"), report!!.skipped)
-        assertEquals(BranchState(BranchKind.BRANCH, "BR_SIDE"), BranchState.read(root))
-    }
-
-    @Test
-    @DisplayName("Update to This Changeset cancelled")
+    @DisplayName("Cancelled update is reported")
     fun updateToThisChangesetCancelled() {
         val a = root("cancel-a")
         val b = root("cancel-b")
@@ -445,4 +427,13 @@ class UpdateToChangesetTest {
     private fun cutoff(root: Path, message: String) = ChangesetCutoff.of(changeset(root, message))
 
     private fun text(root: Path, file: String) = TestData.text(root.resolve(file), Charsets.UTF_8)
+
+    /** Runs the checks of [name], naming that scenario in any failure (test-diet-changesets design decision 5). */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
+    }
 }
