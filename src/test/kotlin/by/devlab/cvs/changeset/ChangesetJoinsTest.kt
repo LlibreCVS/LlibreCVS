@@ -22,7 +22,7 @@ class ChangesetJoinsTest {
     private data class Case(val label: String, val number: String, val removal: Boolean, val merge: ChangesetJoins.Join, val undo: ChangesetJoins.Join)
 
     @Test
-    @DisplayName("Join pairs per file")
+    @DisplayName("Join pair for every kind of revision")
     fun joinPairsPerFile() {
         val skip = ChangesetJoins.Join.Skip(ChangesetJoins.PREVIOUS_UNKNOWN)
         val cases = listOf(

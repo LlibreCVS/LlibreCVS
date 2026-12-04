@@ -116,36 +116,27 @@ class ChangesetMergeTest {
         assertEquals(listOf("nofolder-target"), report.switched)
     }
 
-    // Review focus 1.
+    // Review focus 1 and 2: each file goes to the root of its module, also when CVS/Repository is absolute.
     @Test
-    @DisplayName("changeset over two modules maps each file to its root")
-    fun changesetOverTwoModulesMapsEachFileToItsRoot() {
+    @DisplayName("Changeset files found in each root")
+    fun changesetFilesFoundInEachRoot() {
         val a = root("map-a")
         val b = root("map-b")
+        val repository = CvsRootParser.valueOf(Files.readString(b.resolve("CVS/Root")).trim(), false).REPOSITORY.trimEnd('/')
+        Files.writeString(b.resolve("CVS/Repository"), "$repository/${module(b)}\n")
         val revisions = listOf(
             CvsChangeList.FileRevision("${module(a)}/$ONE", "1.2", false, 0),
             CvsChangeList.FileRevision("${module(a)}/$TWO", "1.2", false, 0),
             CvsChangeList.FileRevision("${module(b)}/x.txt", "1.2", false, 0),
+            CvsChangeList.FileRevision("${module(b)}/$TWO", "1.2", false, 0),
         )
 
         val plan = merger().plan(revisions, Direction.MERGE, listOf(a, b))
 
-        assertEquals(listOf(a.resolve(ONE), a.resolve(TWO)), plan[0].files.map { it.file })
-        assertEquals(listOf(b.resolve("x.txt")), plan[1].files.map { it.file })
-    }
-
-    // Review focus 2.
-    @Test
-    @DisplayName("absolute CVS/Repository maps the files")
-    fun absoluteCvsRepositoryMapsTheFiles() {
-        val root = root("absolute")
-        val repository = CvsRootParser.valueOf(Files.readString(root.resolve("CVS/Root")).trim(), false).REPOSITORY.trimEnd('/')
-        Files.writeString(root.resolve("CVS/Repository"), "$repository/${module(root)}\n")
-        val revisions = listOf(CvsChangeList.FileRevision("${module(root)}/$TWO", "1.2", false, 0))
-
-        val plan = merger().plan(revisions, Direction.MERGE, listOf(root)).single()
-
-        assertEquals(listOf(root.resolve(TWO)), plan.files.map { it.file })
+        scenario("Changeset files found in each root") {
+            assertEquals(listOf(a.resolve(ONE), a.resolve(TWO)), plan[0].files.map { it.file })
+            assertEquals(listOf(b.resolve("x.txt"), b.resolve(TWO)), plan[1].files.map { it.file })
+        }
     }
 
     // --- Merge brings exactly the changeset's changes; No sticky keyword option remains ---
@@ -269,7 +260,7 @@ class ChangesetMergeTest {
 
     // Review focus 3: CVS answers "already contains the differences"; not a failure, not a conflict.
     @Test
-    @DisplayName("Unchanged file keeps expanded keywords; merge of a changeset already present")
+    @DisplayName("Unchanged file keeps expanded keywords")
     fun unchangedFileKeepsExpandedKeywords() {
         val root = root("present", one = lines())
         edit(root, ONE, lines(2 to "L2 changeset"), "the changeset")
@@ -278,29 +269,32 @@ class ChangesetMergeTest {
         val report = merger().run(changeset(root, "the changeset"), Direction.MERGE, listOf(root))!!
 
         println(report.text())
-        assertEquals(lines(2 to "L2 changeset").lines().drop(1), text(root, ONE).lines().drop(1))
-        assertTrue(text(root, ONE).startsWith("\$Header: "), "the header is expanded")
-        assertEquals("", session.keywordSubstitution(root.resolve(ONE)))
-        assertEquals(emptyList<Path>(), changed(root), "the file is not modified")
-        assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty(), report.text())
-    }
+        scenario("Unchanged file keeps expanded keywords") {
+            assertEquals(lines(2 to "L2 changeset").lines().drop(1), text(root, ONE).lines().drop(1))
+            assertTrue(text(root, ONE).startsWith("\$Header: "), "the header is expanded")
+            assertEquals("", session.keywordSubstitution(root.resolve(ONE)))
+            assertEquals(emptyList<Path>(), changed(root), "the file is not modified")
+            assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty(), report.text())
+        }
 
-    @Test
-    @DisplayName("Unchanged file keeps expanded keywords (read-only files)")
-    fun unchangedReadOnlyFileKeepsExpandedKeywords() {
         val configuration = CvsConfiguration.getInstance(project.get())
         configuration.MAKE_NEW_FILES_READONLY = true
         try {
-            val root = root("readonly", one = lines())
-            edit(root, ONE, lines(2 to "L2 changeset"), "the changeset")
+            val readonly = root("readonly", one = lines())
+            edit(readonly, ONE, lines(2 to "L2 changeset"), "the changeset")
 
-            val report = merger().run(changeset(root, "the changeset"), Direction.MERGE, listOf(root))!!
+            val readonlyReport = merger().run(changeset(readonly, "the changeset"), Direction.MERGE, listOf(readonly))!!
 
-            println(report.text())
-            assertTrue(text(root, ONE).startsWith("\$Header: "), "the header is expanded")
-            assertEquals(lines(2 to "L2 changeset").lines().drop(1), text(root, ONE).lines().drop(1))
-            assertTrue(report.failed.isEmpty() && report.notes.none { it.contains(ChangesetMerger.KEYWORDS_COMPRESSED) }, report.text())
-            assertEquals(emptyList<Path>(), Files.list(root).use { files -> files.filter { it.fileName.toString().contains("librecvs") }.toList() })
+            println(readonlyReport.text())
+            scenario("Unchanged file keeps expanded keywords (read-only files)") {
+                assertTrue(text(readonly, ONE).startsWith("\$Header: "), "the header is expanded")
+                assertEquals(lines(2 to "L2 changeset").lines().drop(1), text(readonly, ONE).lines().drop(1))
+                assertTrue(
+                    readonlyReport.failed.isEmpty() && readonlyReport.notes.none { it.contains(ChangesetMerger.KEYWORDS_COMPRESSED) },
+                    readonlyReport.text(),
+                )
+                assertEquals(emptyList<Path>(), Files.list(readonly).use { files -> files.filter { it.fileName.toString().contains("librecvs") }.toList() })
+            }
         } finally {
             configuration.MAKE_NEW_FILES_READONLY = false
         }
@@ -356,80 +350,71 @@ class ChangesetMergeTest {
     // --- Uncommitted changes in the changeset's files are confirmed ---
 
     @Test
-    @DisplayName("Declined confirmation changes nothing")
-    fun declinedConfirmationChangesNothing() {
-        val (root, changeset) = trunkWithChangeset("declined")
+    @DisplayName("Declined confirmation changes nothing; Changes in other files are not asked about; Confirmed merge keeps the local edit")
+    fun confirmationOfUncommittedChanges() {
+        val (root, changeset) = trunkWithChangeset("confirm")
         TestData.edit(root.resolve(ONE), lines(4 to "L4 local").toByteArray())
+        TestData.edit(root.resolve(TWO), "two, local\n".toByteArray())
         val before = contents(root)
         prompts.confirmMerge = false
 
-        val report = merger().run(changeset, Direction.MERGE, listOf(root))
+        val declined = merger().run(changeset, Direction.MERGE, listOf(root))
 
-        assertEquals(listOf("merge changeset ${changeset.number}: {declined-m=1}"), prompts.asked)
-        assertEquals(null, report)
-        assertEquals(before, contents(root))
-    }
+        scenario("Declined confirmation changes nothing") {
+            assertEquals(null, declined)
+            assertEquals(before, contents(root))
+        }
+        scenario("Changes in other files are not asked about") {
+            assertEquals(listOf("merge changeset ${changeset.number}: {confirm-m=1}"), prompts.asked, "only $ONE is counted")
+        }
 
-    @Test
-    @DisplayName("Confirmed merge keeps the local edit")
-    fun confirmedMergeKeepsTheLocalEdit() {
-        val (root, changeset) = trunkWithChangeset("confirmed")
-        TestData.edit(root.resolve(ONE), lines(4 to "L4 local").toByteArray())
-
+        prompts.confirmMerge = true
         val report = merger().run(changeset, Direction.MERGE, listOf(root))!!
 
         println(report.text())
-        assertEquals(1, prompts.asked.size, prompts.asked.toString())
-        assertEquals(lines(2 to "L2 changeset", 4 to "L4 local").lines().drop(1), text(root, ONE).lines().drop(1))
-        assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty(), report.text())
-    }
-
-    @Test
-    @DisplayName("Changes in other files are not asked about")
-    fun changesInOtherFilesAreNotAskedAbout() {
-        val (root, changeset) = trunkWithChangeset("other")
-        TestData.edit(root.resolve(TWO), "two, local\n".toByteArray())
-
-        val report = merger().run(changeset, Direction.MERGE, listOf(root))!!
-
-        println(report.text())
-        assertEquals(emptyList<String>(), prompts.asked)
-        assertEquals(lines(2 to "L2 changeset").lines().drop(1), text(root, ONE).lines().drop(1))
-        assertEquals("two, local\n", text(root, TWO))
+        scenario("Confirmed merge keeps the local edit") {
+            assertEquals(2, prompts.asked.size, prompts.asked.toString())
+            assertEquals(lines(2 to "L2 changeset", 4 to "L4 local").lines().drop(1), text(root, ONE).lines().drop(1))
+            assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty(), report.text())
+        }
+        scenario("Changes in other files are not asked about") {
+            assertEquals("two, local\n", text(root, TWO))
+        }
     }
 
     // --- A changeset merge asks while the change list is still updating ---
 
     @Test
-    @DisplayName("Changeset merge asks while the change list is still updating")
+    @DisplayName("Changeset merge asks while the change list is still updating; Changeset undo reports that the change list was still updating")
     fun changesetMergeAsksWhileTheChangeListIsStillUpdating() {
         val (root, changeset) = trunkWithChangeset("lag")
         val before = contents(root)
         prompts.confirmMerge = false
 
-        val report = BranchFixtures.stillUpdating(project.get()) { merger().run(changeset, Direction.MERGE, listOf(root)) }
+        val declined = BranchFixtures.stillUpdating(project.get()) { merger().run(changeset, Direction.MERGE, listOf(root)) }
 
         println(prompts.asked)
-        assertEquals(1, prompts.asked.size, "${prompts.asked}")
-        assertTrue(prompts.asked.single().endsWith(STILL_UPDATING), prompts.asked.single())
-        assertEquals(null, report)
-        assertEquals(before, contents(root))
-    }
+        scenario("Changeset merge asks while the change list is still updating") {
+            assertEquals(1, prompts.asked.size, "${prompts.asked}")
+            assertTrue(prompts.asked.single().endsWith(STILL_UPDATING), prompts.asked.single())
+            assertEquals(null, declined)
+            assertEquals(before, contents(root))
+        }
 
-    @Test
-    @DisplayName("Changeset undo reports that the change list was still updating")
-    fun changesetUndoReportsThatTheChangeListWasStillUpdating() {
-        val root = root("lagundo", one = lines())
-        edit(root, ONE, lines(2 to "L2 changeset"), "the changeset")
-        val changeset = changeset(root, "the changeset")
+        session.update(project.get(), root)
+        refreshed(project.get())
+        check(text(root, ONE).lines().drop(1) == lines(2 to "L2 changeset").lines().drop(1)) { "the root has the changeset" }
+        prompts.confirmMerge = true
 
         val report = BranchFixtures.stillUpdating(project.get()) { merger().run(changeset, Direction.UNDO, listOf(root)) }!!
 
         println(report.text())
-        assertEquals(1, prompts.asked.size, "${prompts.asked}")
-        assertTrue(prompts.asked.single().endsWith(STILL_UPDATING), prompts.asked.single())
-        assertEquals(lines().lines().drop(1), text(root, ONE).lines().drop(1))
-        assertTrue(report.notes.any { it.startsWith("The change list was still updating") }, report.text())
+        scenario("Changeset undo reports that the change list was still updating") {
+            assertEquals(2, prompts.asked.size, "${prompts.asked}")
+            assertTrue(prompts.asked.last().endsWith(STILL_UPDATING), prompts.asked.last())
+            assertEquals(lines().lines().drop(1), text(root, ONE).lines().drop(1))
+            assertTrue(report.notes.any { it.startsWith("The change list was still updating") }, report.text())
+        }
     }
 
     // --- One report per changeset merge or undo ---
@@ -499,8 +484,9 @@ class ChangesetMergeTest {
         assertEquals(lines(4 to "L4 later").lines().drop(1), text(root, ONE).lines().drop(1))
     }
 
+    // Review focus 4: the cancel during a file of the first root leaves no sticky -kk.
     @Test
-    @DisplayName("Cancelled changeset merge is reported")
+    @DisplayName("Cancelled changeset merge is reported; Keyword option restored after a cancel")
     fun cancelledChangesetMergeIsReported() {
         val module = module("cancel", one = lines())
         val a = copy(module, "cancel-a")
@@ -510,31 +496,23 @@ class ChangesetMergeTest {
         val changeset = changeset(trunk, "the changeset")
         val before = contents(a) to contents(b)
 
-        val report = runCancellable(CancellingIndicator.atOnce()) { merger().run(changeset, Direction.MERGE, listOf(a, b)) }!!
+        val atOnce = runCancellable(CancellingIndicator.atOnce()) { merger().run(changeset, Direction.MERGE, listOf(a, b)) }!!
 
-        println(report.text())
-        assertEquals(before, contents(a) to contents(b))
-        assertEquals(listOf("cancel-a" to BranchReport.CANCELLED, "cancel-b" to BranchReport.CANCELLED), report.skipped)
-        assertEquals(emptyList<String>(), report.switched)
-    }
+        println(atOnce.text())
+        scenario("Cancelled changeset merge is reported") {
+            assertEquals(before, contents(a) to contents(b))
+            assertEquals(listOf("cancel-a" to BranchReport.CANCELLED, "cancel-b" to BranchReport.CANCELLED), atOnce.skipped)
+            assertEquals(emptyList<String>(), atOnce.switched)
+        }
 
-    // Review focus 4.
-    @Test
-    @DisplayName("options restored after a cancel during a file")
-    fun optionsRestoredAfterACancelDuringAFile() {
-        val module = module("cancelfile", one = lines())
-        val a = copy(module, "cancelfile-a")
-        val b = copy(module, "cancelfile-b")
-        val trunk = copy(module, "cancelfile-trunk")
-        edit(trunk, ONE, lines(2 to "L2 changeset"), "the changeset")
-        val changeset = changeset(trunk, "the changeset")
+        val duringAFile = runCancellable(CancellingIndicator.onFileOf(a)) { merger().run(changeset, Direction.MERGE, listOf(a, b)) }!!
 
-        val report = runCancellable(CancellingIndicator.onFileOf(a)) { merger().run(changeset, Direction.MERGE, listOf(a, b)) }!!
-
-        println(report.text())
-        assertEquals("", session.keywordSubstitution(a.resolve(ONE)), "no sticky -kk after the cancel")
-        assertEquals(listOf("cancelfile-a" to ChangesetMerger.PARTLY_MERGED), report.cancelled)
-        assertEquals(listOf("cancelfile-b" to BranchReport.CANCELLED), report.skipped)
+        println(duringAFile.text())
+        scenario("Keyword option restored after a cancel") {
+            assertEquals("", session.keywordSubstitution(a.resolve(ONE)), "no sticky -kk after the cancel")
+            assertEquals(listOf("cancel-a" to ChangesetMerger.PARTLY_MERGED), duringAFile.cancelled)
+            assertEquals(listOf("cancel-b" to BranchReport.CANCELLED), duringAFile.skipped)
+        }
     }
 
     // --- Branch changesets (branch-changeset-merge design decisions 3, 4, 9, 10) ---
@@ -765,4 +743,13 @@ class ChangesetMergeTest {
         session.changesets(project.get(), root).single { it.comment.trim() == message }
 
     private fun text(root: Path, file: String) = TestData.text(root.resolve(file), Charsets.UTF_8)
+
+    /** Runs the checks of [name], naming that scenario in any failure (test-diet-changesets design decision 5). */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
+    }
 }
