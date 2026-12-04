@@ -96,6 +96,16 @@ class UpdateOptionsGateTest {
         return History(root, between)
     }
 
+    /** A working copy of a one-file module without later commits, for the tests that never update (test-diet-changesets decision 6). */
+    private fun checkout(module: String): Path {
+        val seed = session.newDirectory("$module-seed")
+        TestData.write(seed.resolve(FILE), "first\n".toByteArray())
+        session.importModule("alice", seed, module)
+        val root = session.checkout("alice", module, session.newDirectory("$module-wc"))
+        session.mapToCvs(project.get(), root)
+        return root
+    }
+
     private fun validate(root: Path, prompt: TestPrompt): Boolean {
         UpdateOptionsGate.getInstance(project.get()).prompt = prompt
         val roots = listOf(VcsUtil.getFilePath(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(root)!!))
@@ -133,13 +143,13 @@ class UpdateOptionsGateTest {
     @Test
     @DisplayName("Saved tag opens the options before the update")
     fun savedTagOpensTheOptionsBeforeTheUpdate() {
-        val history = history("gate-tag")
+        val root = checkout("gate-tag")
         CvsConfiguration.getInstance(project.get()).UPDATE_DATE_OR_REVISION_SETTINGS.apply { USE_BRANCH = true; BRANCH = "start" }
         val prompt = TestPrompt()
         val before = requestCount()
         prompt.onShow = { prompt.requestsWhenShown = requestCount() }
 
-        assertTrue(validate(history.root, prompt))
+        assertTrue(validate(root, prompt))
 
         assertEquals(1, prompt.shown.size, "the Update options were shown once")
         assertEquals(before, prompt.requestsWhenShown, "nothing was sent to the server before the dialog")
@@ -176,7 +186,7 @@ class UpdateOptionsGateTest {
     @Test
     @DisplayName("Saved merge opens the options before the update")
     fun savedMergeOpensTheOptionsBeforeTheUpdate() {
-        val history = history("gate-merge")
+        val root = checkout("gate-merge")
         CvsConfiguration.getInstance(project.get()).apply {
             MERGING_MODE = CvsConfiguration.MERGE_WITH_BRANCH; MERGE_WITH_BRANCH1_NAME = "start"
         }
@@ -184,7 +194,7 @@ class UpdateOptionsGateTest {
         val before = requestCount()
         prompt.onShow = { prompt.requestsWhenShown = requestCount() }
 
-        assertTrue(validate(history.root, prompt))
+        assertTrue(validate(root, prompt))
 
         assertEquals(1, prompt.shown.size, "the Update options were shown once")
         assertEquals(before, prompt.requestsWhenShown, "nothing was sent to the server before the dialog")
@@ -193,13 +203,13 @@ class UpdateOptionsGateTest {
     @Test
     @DisplayName("No saved merge updates without the options")
     fun noSavedMergeUpdatesWithoutTheOptions() {
-        val history = history("gate-no-merge")
+        val root = checkout("gate-no-merge")
         CvsConfiguration.getInstance(project.get()).apply {
             MERGING_MODE = CvsConfiguration.DO_NOT_MERGE; MERGE_WITH_BRANCH1_NAME = "start"; MERGE_WITH_BRANCH2_NAME = "end"
         }
         val prompt = TestPrompt()
 
-        assertTrue(validate(history.root, prompt))
+        assertTrue(validate(root, prompt))
 
         assertTrue(prompt.shown.isEmpty(), "no dialog")
     }
@@ -207,11 +217,12 @@ class UpdateOptionsGateTest {
     @Test
     @DisplayName("Options shown by the IDE open once")
     fun optionsShownByTheIdeOpenOnce() {
-        val history = history("gate-ide")
-        saveDate(history.between)
+        val root = checkout("gate-ide")
+        // Any instant works: nothing is sent.
+        saveDate(Instant.now())
         val prompt = TestPrompt(ideShows = true)
 
-        assertTrue(validate(history.root, prompt))
+        assertTrue(validate(root, prompt))
 
         assertTrue(prompt.shown.isEmpty(), "the plugin opened no dialog of its own")
     }
