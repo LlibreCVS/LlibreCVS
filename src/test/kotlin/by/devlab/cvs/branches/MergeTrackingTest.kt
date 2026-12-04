@@ -48,18 +48,36 @@ class MergeTrackingTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
     private val prompts = TestPrompts()
 
+    // Code review: a merge that brings a new directory must still move its merge point.
     @Test
-    @DisplayName("Merge point moves after the commit")
+    @DisplayName("Merge point moves after the commit; Merge bringing a new directory moves the merge point")
     fun mergePointMovesAfterTheCommit() {
         val (a, _) = roots("moves", listOf("BR_FIX"))
-        mergeBoth(a)
+        val bob = commit(a, "BR_FIX", ONE, "one\nfix\n")
+        commit(a, "BR_FIX", TWO, "two\nfix\n", bob)
+        TestData.write(bob.resolve(THREE), "three\n".toByteArray())
+        session.add(project.get(), bob.resolve("newdir"), bob.resolve(THREE))
+        session.commit(project.get(), listOf(bob.resolve(THREE)), "bob adds newdir/three.txt on BR_FIX")
+        merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
+        assertEquals("three\n", text(a, THREE), "[Merge bringing a new directory moves the merge point] $THREE merged")
+        assertEquals(setOf(ONE, TWO, THREE), service().unfinished(a)!!.files.keys, "files of the unfinished merge")
 
-        ideCommit(a.resolve(ONE), a.resolve(TWO))
+        ideCommit(a.resolve(ONE), a.resolve(TWO), a.resolve(THREE))
 
         for (file in listOf(ONE, TWO)) {
-            assertEquals(tag(a, file, "BR_FIX_MERGING_TRUNK"), tag(a, file, "BR_FIX_MERGED_TRUNK"), "MERGED of $file")
+            assertEquals(
+                tag(a, file, "BR_FIX_MERGING_TRUNK"), tag(a, file, "BR_FIX_MERGED_TRUNK"),
+                "[Merge point moves after the commit] MERGED of $file",
+            )
         }
-        assertNull(service().unfinished(a))
+        assertEquals(
+            tag(a, THREE, "BR_FIX_MERGING_TRUNK"), tag(a, THREE, "BR_FIX_MERGED_TRUNK"),
+            "[Merge bringing a new directory moves the merge point] MERGED of $THREE",
+        )
+        assertNull(
+            service().unfinished(a),
+            "[Merge point moves after the commit; Merge bringing a new directory moves the merge point] unfinished merge",
+        )
     }
 
     @Test
@@ -139,26 +157,7 @@ class MergeTrackingTest {
     }
 
     @Test
-    @DisplayName("Repeated merge brings only new changes")
-    fun repeatedMergeBringsOnlyNewChanges() {
-        val (a, _) = roots("repeated", listOf("BR_FIX"))
-        val bob = commit(a, "BR_FIX", ONE, "one\nfirst fix\n")
-        merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
-        ideCommit(a.resolve(ONE))
-        assertEquals(tag(a, ONE, "BR_FIX_MERGING_TRUNK"), tag(a, ONE, "BR_FIX_MERGED_TRUNK"))
-        commit(a, "BR_FIX", TWO, "two\nsecond fix\n", bob)
-
-        val report = merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
-
-        println(report?.text())
-        assertEquals("one\nfirst fix\n", text(a, ONE))
-        assertEquals("two\nsecond fix\n", text(a, TWO))
-        assertEquals(emptyList<String>(), report!!.conflicts)
-        assertEquals(setOf(TWO), service().unfinished(a)!!.files.keys, "only the new change is merged")
-    }
-
-    @Test
-    @DisplayName("Snapshot fixes what is merged")
+    @DisplayName("Snapshot fixes what is merged; Repeated merge brings only new changes")
     fun snapshotFixesWhatIsMerged() {
         val (a, _) = roots("snapshot", listOf("BR_FIX"))
         val bob = commit(a, "BR_FIX", ONE, "one\nfirst fix\n")
@@ -166,12 +165,26 @@ class MergeTrackingTest {
         val snapshotOfTwo = tag(a, TWO, "BR_FIX_MERGING_TRUNK")
         commit(a, "BR_FIX", TWO, "two\nafter the snapshot\n", bob)
         ideCommit(a.resolve(ONE))
-        assertEquals(snapshotOfTwo, tag(a, TWO, "BR_FIX_MERGED_TRUNK"), "MERGED marks the snapshot, not the branch head")
+        assertEquals(
+            snapshotOfTwo, tag(a, TWO, "BR_FIX_MERGED_TRUNK"),
+            "[Snapshot fixes what is merged] MERGED marks the snapshot, not the branch head",
+        )
+        assertEquals(
+            tag(a, ONE, "BR_FIX_MERGING_TRUNK"), tag(a, ONE, "BR_FIX_MERGED_TRUNK"),
+            "[Repeated merge brings only new changes] the first merge is committed",
+        )
+        commit(a, "BR_FIX", ONE, "one\nfirst fix\nsecond fix\n", bob)
 
-        merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
+        val report = merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
 
-        assertEquals("two\nafter the snapshot\n", text(a, TWO))
-        assertEquals("one\nfirst fix\n", text(a, ONE))
+        println(report?.text())
+        assertEquals("two\nafter the snapshot\n", text(a, TWO), "[Snapshot fixes what is merged] $TWO from after the snapshot")
+        assertEquals("one\nfirst fix\nsecond fix\n", text(a, ONE), "[Repeated merge brings only new changes] $ONE")
+        assertEquals(emptyList<String>(), report!!.conflicts, "[Repeated merge brings only new changes] conflicts")
+        assertEquals(
+            setOf(ONE, TWO), service().unfinished(a)!!.files.keys,
+            "[Snapshot fixes what is merged; Repeated merge brings only new changes] files of the second merge",
+        )
     }
 
     // Decision 14: the shared snapshot moved by another merge before the commit.
@@ -224,43 +237,6 @@ class MergeTrackingTest {
         assertEquals("one\nfix\n", text(a, ONE), "Forget Merge leaves the files as they are")
     }
 
-    // Code review: a merge that brings a new directory must still move its merge point.
-    @Test
-    @DisplayName("Merge bringing a new directory moves the merge point")
-    fun mergeBringingANewDirectoryMovesTheMergePoint() {
-        val (a, _) = roots("newdir", listOf("BR_FIX"))
-        val bob = commit(a, "BR_FIX", ONE, "one\nfix\n")
-        TestData.write(bob.resolve(THREE), "three\n".toByteArray())
-        session.add(project.get(), bob.resolve("newdir"), bob.resolve(THREE))
-        session.commit(project.get(), listOf(bob.resolve(THREE)), "bob adds newdir/three.txt on BR_FIX")
-        merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
-        assertEquals("three\n", text(a, THREE))
-        assertEquals(setOf(ONE, THREE), service().unfinished(a)!!.files.keys)
-
-        ideCommit(a.resolve(ONE), a.resolve(THREE))
-
-        assertEquals(tag(a, ONE, "BR_FIX_MERGING_TRUNK"), tag(a, ONE, "BR_FIX_MERGED_TRUNK"))
-        assertEquals(tag(a, THREE, "BR_FIX_MERGING_TRUNK"), tag(a, THREE, "BR_FIX_MERGED_TRUNK"))
-        assertNull(service().unfinished(a))
-    }
-
-    // Code review, decision 15: New Branch… with the switch leaves a root with an unfinished merge where it is.
-    @Test
-    @DisplayName("New Branch with switch skips a root with an unfinished merge")
-    fun newBranchWithSwitchSkipsARootWithAnUnfinishedMerge() {
-        val (a, b) = roots("newbranch", listOf("BR_FIX"))
-        commit(a, "BR_FIX", ONE, "one\nfix\n")
-        merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
-        prompts.newBranch = NewBranchRequest("BR_NEW", switch = true)
-
-        val report = BranchCreator(project.get(), prompts).create(listOf(a, b))
-
-        println(report?.text())
-        for (file in session.workingFiles(a)) assertEquals("", session.stickyTag(file), "sticky tag of $file")
-        for (file in session.workingFiles(b)) assertEquals("BR_NEW", session.stickyTag(file), "sticky tag of $file")
-        assertTrue(report!!.skipped.any { (root, reason) -> root == module(a) && "unfinished merge of BR_FIX" in reason }, report.text())
-    }
-
     // Code review: a commit made after the root left the merge's target must not move the merge point.
     @Test
     @DisplayName("Commit on another branch does not move the merge point")
@@ -276,8 +252,9 @@ class MergeTrackingTest {
         assertEquals(setOf(ONE, TWO), service().unfinished(a)!!.files.keys, "nothing reached the trunk")
     }
 
+    // Code review, decision 15: New Branch… with the switch leaves a root with an unfinished merge where it is.
     @Test
-    @DisplayName("Switch skips a root with an unfinished merge")
+    @DisplayName("Switch skips a root with an unfinished merge; New Branch with switch skips a root with an unfinished merge")
     fun switchSkipsARootWithAnUnfinishedMerge() {
         val (a, b) = roots("switch", listOf("BR_FIX", "BR_RELEASE"))
         commit(a, "BR_FIX", ONE, "one\nfix\n")
@@ -286,10 +263,24 @@ class MergeTrackingTest {
         val report = BranchSwitcher(project.get(), prompts).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
 
         println(report?.text())
-        for (file in session.workingFiles(b)) assertEquals("BR_RELEASE", session.stickyTag(file), "sticky tag of $file")
-        for (file in session.workingFiles(a)) assertEquals("", session.stickyTag(file), "sticky tag of $file")
-        assertEquals("one\nfix\n", text(a, ONE))
-        assertEquals(listOf(module(a) to "unfinished merge of BR_FIX"), report!!.skipped)
+        val switchSkips = "Switch skips a root with an unfinished merge"
+        for (file in session.workingFiles(b)) assertEquals("BR_RELEASE", session.stickyTag(file), "[$switchSkips] sticky tag of $file")
+        for (file in session.workingFiles(a)) assertEquals("", session.stickyTag(file), "[$switchSkips] sticky tag of $file")
+        assertEquals("one\nfix\n", text(a, ONE), "[$switchSkips] merged $ONE")
+        assertEquals(listOf(module(a) to "unfinished merge of BR_FIX"), report!!.skipped, "[$switchSkips] skipped roots")
+
+        prompts.newBranch = NewBranchRequest("BR_NEW", switch = true)
+
+        val created = BranchCreator(project.get(), prompts).create(listOf(a, b))
+
+        println(created?.text())
+        val newBranchSkips = "New Branch with switch skips a root with an unfinished merge"
+        for (file in session.workingFiles(a)) assertEquals("", session.stickyTag(file), "[$newBranchSkips] sticky tag of $file")
+        for (file in session.workingFiles(b)) assertEquals("BR_NEW", session.stickyTag(file), "[$newBranchSkips] sticky tag of $file")
+        assertTrue(
+            created!!.skipped.any { (root, reason) -> root == module(a) && "unfinished merge of BR_FIX" in reason },
+            "[$newBranchSkips] ${created.text()}",
+        )
     }
 
     /**
