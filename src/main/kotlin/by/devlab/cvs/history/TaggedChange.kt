@@ -2,6 +2,7 @@ package by.devlab.cvs.history
 
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList.FileRevision
+import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.FileStatus
 import com.intellij.openapi.vcs.FileStatusFactory
@@ -34,6 +35,8 @@ class TaggedChange(
     companion object {
         /** A file whose revision in its commit carries no shown tag. */
         @JvmField
-        val UNTAGGED: FileStatus = FileStatusFactory.getInstance().createFileStatus("LIBRECVS_UNTAGGED", "Untagged", JBColor.RED)
+        val UNTAGGED: FileStatus =
+            FileStatusFactory.getInstance()
+                .createFileStatus("LIBRECVS_UNTAGGED", { "Untagged" }, JBColor.RED, PluginId.getId("librecvs"))
     }
 }
