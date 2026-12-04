@@ -98,17 +98,24 @@ public class CvsCheckinEnvironment implements CheckinEnvironment {
 
     // LibreCVS upstream-patch: the current week's tag replaces the tag-after-commit name and is always moved.
     final boolean weekTag = cvsConfiguration.TAG_WITH_CURRENT_WEEK;
+    final String tagName = weekTag ? by.devlab.cvs.tagging.WeekTag.current() : cvsConfiguration.TAG_AFTER_PROJECT_COMMIT_NAME;
     CvsHandler handler = CommandCvsHandler.createCommitHandler(
       files,
       commitMessage,
       CvsBundle.message("operation.name.commit.file", files.length),
       cvsConfiguration.MAKE_NEW_FILES_READONLY, myProject,
       weekTag || cvsConfiguration.TAG_AFTER_PROJECT_COMMIT,
-      weekTag ? by.devlab.cvs.tagging.WeekTag.current() : cvsConfiguration.TAG_AFTER_PROJECT_COMMIT_NAME,
+      tagName,
       weekTag || cvsConfiguration.OVERRIDE_EXISTING_TAG_FOR_PROJECT,
       dirsToPrune);
 
     executor.performActionSync(handler, CvsOperationExecutorCallback.EMPTY);
+    // LibreCVS upstream-patch: the Repository view shows the tag on the new revisions at once (repository-tags).
+    if ((weekTag || cvsConfiguration.TAG_AFTER_PROJECT_COMMIT) && executor.hasNoErrors()) {
+      by.devlab.cvs.history.CommitTags.committed(
+        myProject, files, tagName,
+        weekTag || cvsConfiguration.OVERRIDE_EXISTING_TAG_FOR_PROJECT);
+    }
     return executor.getResult().getErrorsAndWarnings();
   }
 
