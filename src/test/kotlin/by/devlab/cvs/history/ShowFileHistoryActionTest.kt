@@ -45,43 +45,44 @@ class ShowFileHistoryActionTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
     @Test
-    @DisplayName("Show History opens the file's history")
-    fun showHistoryOpensTheFilesHistory() {
-        val copy = module("history-one")
-        val change = changes(copy).single { it.afterRevision!!.file.name == "a.txt" }
+    @DisplayName("Show History opens the file's history; Show History disabled for several files; Show History hidden for another VCS")
+    fun showHistory() {
+        val copy = module("history")
+        val changes = changes(copy)
+        val change = changes.single { it.afterRevision!!.file.name == "a.txt" }
         val opened = recordHistories()
 
-        val event = event(arrayOf(change))
-        ShowFileHistoryAction().update(event)
-        runInEdtAndWait { ShowFileHistoryAction().actionPerformed(event(arrayOf(change))) }
+        scenario("Show History opens the file's history") {
+            val event = event(arrayOf(change))
+            ShowFileHistoryAction().update(event)
+            runInEdtAndWait { ShowFileHistoryAction().actionPerformed(event(arrayOf(change))) }
 
-        assertTrue(event.presentation.isEnabledAndVisible)
-        val (provider, path) = opened.single()
-        assertSame(CvsVcs2.getInstance(project.get()).vcsHistoryProvider, provider)
-        assertEquals(copy.resolve("a.txt").toFile().canonicalFile, path.ioFile.canonicalFile)
+            assertTrue(event.presentation.isEnabledAndVisible)
+            val (provider, path) = opened.single()
+            assertSame(CvsVcs2.getInstance(project.get()).vcsHistoryProvider, provider)
+            assertEquals(copy.resolve("a.txt").toFile().canonicalFile, path.ioFile.canonicalFile)
+        }
+        scenario("Show History disabled for several files") {
+            val event = event(changes.toTypedArray())
+            ShowFileHistoryAction().update(event)
+
+            assertFalse(event.presentation.isEnabled)
+        }
+        scenario("Show History hidden for another VCS") {
+            val event = event(arrayOf(change), VcsKey("Git"))
+            ShowFileHistoryAction().update(event)
+
+            assertFalse(event.presentation.isVisible)
+        }
     }
 
-    @Test
-    @DisplayName("Show History disabled for several files")
-    fun showHistoryDisabledForSeveralFiles() {
-        val copy = module("history-two")
-
-        val event = event(changes(copy).toTypedArray())
-        ShowFileHistoryAction().update(event)
-
-        assertFalse(event.presentation.isEnabled)
-    }
-
-    @Test
-    @DisplayName("Show History is hidden for a change of another VCS")
-    fun showHistoryHiddenForAnotherVcs() {
-        val copy = module("history-other")
-        val change = changes(copy).first()
-
-        val event = event(arrayOf(change), VcsKey("Git"))
-        ShowFileHistoryAction().update(event)
-
-        assertFalse(event.presentation.isVisible)
+    /** Runs the checks of [name], naming that scenario in any failure (test-diet-changesets design decision 5). */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
     }
 
     private fun event(changes: Array<Change>, vcs: VcsKey = CvsVcs2.getKey()) =

@@ -86,26 +86,34 @@ class RepositoryTagsLoadTest {
         val previous = TestDialogManager.setTestDialog(TestDialog { dialogs.incrementAndGet(); Messages.OK })
         try {
             tags.reload(changeset.environment, "no-such-module").get(60, TimeUnit.SECONDS)
+
+            scenario("Failed tag read shows nothing (no tags loaded before)") {
+                assertEquals(1, tags.loadCount)
+                assertNull(tags.index(root))
+                assertEquals("", tags.rowText(changeset))
+            }
+
+            tags.reload(changeset.environment, "tags-failed").get(60, TimeUnit.SECONDS)
+            tags.reload(changeset.environment, "no-such-module").get(60, TimeUnit.SECONDS)
+
+            scenario("Failed tag read shows nothing (tags loaded before stay)") {
+                assertEquals("GONE, TEST · 1 untagged", tags.rowText(changeset))
+            }
         } finally {
             TestDialogManager.setTestDialog(previous)
         }
-
-        assertEquals(1, tags.loadCount)
-        assertNull(tags.index(root))
-        assertEquals("", tags.rowText(changeset))
-        assertEquals(0, dialogs.get())
+        scenario("Failed tag read shows nothing (no dialog)") {
+            assertEquals(0, dialogs.get())
+        }
     }
 
-    @Test
-    @DisplayName("A failed tag read keeps the tags loaded before")
-    fun failedReadKeepsTheTagsLoadedBefore() {
-        val copy = taggedModule("tags-kept")
-        val changeset = changeset(copy, "edit of three files")
-        tags.reload(changeset.environment, "tags-kept").get(60, TimeUnit.SECONDS)
-
-        tags.reload(changeset.environment, "no-such-module").get(60, TimeUnit.SECONDS)
-
-        assertEquals("GONE, TEST · 1 untagged", tags.rowText(changeset))
+    /** Runs the checks of [name], naming that scenario in any failure (test-diet-changesets design decision 5). */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
     }
 
     /**

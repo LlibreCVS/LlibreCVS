@@ -47,35 +47,30 @@ class RepositoryTagsViewTest {
         assertEquals("TEST · 1 untagged", (column as com.intellij.openapi.vcs.ChangeListColumn<CvsChangeList>).getValue(changeset))
     }
 
+    // The Repository panel installs the row decorator, repaints on new tags and removes it on dispose; the decorator
+    // paints the row text, and nothing for an empty one.
     @Test
-    @DisplayName("The row decorator paints the row text, and nothing for an empty one")
-    fun rowDecoratorPaintsTheRowText() {
-        val tagged = changeset(file("m/a.txt", "1.2"))
-        val other = changeset(file("m/gone.txt", "1.2", "dead"))
-        tags.put(root(tagged), TagIndex.build(mapOf("m/a.txt" to listOf("TEST" to "1.2"))))
-
-        val decorator = TagRowDecorator(project.get())
-
-        assertEquals("TEST", (decorator.decorate(tagged) as TagRowDecorator.TextIcon).text)
-        assertTrue(decorator.decorate(tagged)!!.iconWidth > 0)
-        assertNull(decorator.decorate(other))
-    }
-
-    @Test
-    @DisplayName("The Repository panel installs the row decorator, repaints on new tags and removes it on dispose")
-    fun panelInstallsAndRemovesTheDecorator() {
+    @DisplayName("Row text painted on the commit row")
+    fun rowTextPaintedOnTheCommitRow() {
         val manager = RecordingDecoratorManager()
         val auxiliary = CvsCommittedChangesProvider(project.get()).createActions(manager, null)
-        val changeset = changeset(file("m/a.txt", "1.2"))
+        val tagged = changeset(file("m/a.txt", "1.2"))
+        val other = changeset(file("m/gone.txt", "1.2", "dead"))
 
-        tags.put(root(changeset), TagIndex.build(mapOf("m/a.txt" to listOf("TEST" to "1.2"))))
+        tags.put(root(tagged), TagIndex.build(mapOf("m/a.txt" to listOf("TEST" to "1.2"))))
         ApplicationManager.getApplication().invokeAndWait {}
         val installed = manager.decorators.toList()
         val repaints = manager.repaints
-        checkNotNull(auxiliary).calledOnViewDispose.run()
 
         assertTrue(installed.single() is TagRowDecorator, "$installed")
-        assertTrue(repaints > 0)
+        assertTrue(repaints > 0, "the view is repainted when new tags arrive")
+        val decorator = installed.single()
+        assertEquals("TEST", (decorator.decorate(tagged) as TagRowDecorator.TextIcon).text)
+        assertTrue(decorator.decorate(tagged)!!.iconWidth > 0)
+        assertNull(decorator.decorate(other), "nothing for an empty row text")
+
+        checkNotNull(auxiliary).calledOnViewDispose.run()
+
         assertEquals(emptyList<CommittedChangeListDecorator>(), manager.decorators)
     }
 

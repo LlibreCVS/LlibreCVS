@@ -4,7 +4,6 @@ import com.intellij.cvsSupport2.changeBrowser.CvsChangeList.FileRevision
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -13,7 +12,8 @@ import org.junit.jupiter.params.provider.MethodSource
 
 /**
  * Capability repository-tags (design decisions 2-5, 10, 13, 14): the pure tag index built from the symbolic names
- * `rlog -h` reports per file, the row text of a commit, and the in-place move after tagging.
+ * `rlog -h` reports per file, the row text of a commit, a module reload and the repository path of an RCS file (the
+ * in-place move after tagging is proved by [RepositoryTagsUpdateTest]).
  */
 class TagIndexTest {
 
@@ -34,51 +34,8 @@ class TagIndexTest {
         assertEquals(row.text, TagIndex.build(row.names).rowText(row.commit))
     }
 
-    @ParameterizedTest(name = "RCS file name to repository path: {0}")
-    @MethodSource("rcsFiles")
-    fun rcsFileNameToRepositoryPath(rcsFile: String, path: String?) {
-        assertEquals(path, TagIndex.repositoryPath("/c/repo", rcsFile))
-    }
-
     @Test
-    @DisplayName("Tags of one file revision and whether it is untagged")
-    fun tagsOfOneFileRevision() {
-        val index = TagIndex.build(mapOf("m/a.txt" to listOf("TEST" to "1.2", "D482026" to "1.2"), "m/b.txt" to emptyList()))
-
-        assertEquals(listOf("D482026", "TEST"), index.tagsOf("m/a.txt", "1.2"))
-        assertFalse(index.isUntagged("m/a.txt", "1.2", removal = false))
-        assertTrue(index.isUntagged("m/b.txt", "1.3", removal = false))
-        assertFalse(index.isUntagged("m/gone.txt", "1.3", removal = true))
-    }
-
-    @Test
-    @DisplayName("move")
-    fun move() {
-        val index = TagIndex.build(mapOf("m/a.txt" to listOf("TEST" to "1.2", "PROD" to "1.2"), "m/b.txt" to listOf("TEST" to "1.1")))
-
-        val moved = index.moved("TEST", mapOf("m/a.txt" to "1.3"))
-
-        assertEquals(listOf("PROD"), moved.tagsOf("m/a.txt", "1.2"))
-        assertEquals(listOf("TEST"), moved.tagsOf("m/a.txt", "1.3"))
-        assertEquals(listOf("TEST"), moved.tagsOf("m/b.txt", "1.1"))
-        // The original snapshot is never changed: the EDT may be reading it.
-        assertEquals(listOf("PROD", "TEST"), index.tagsOf("m/a.txt", "1.2"))
-    }
-
-    @Test
-    @DisplayName("no move")
-    fun noMove() {
-        val index = TagIndex.build(mapOf("m/a.txt" to listOf("TEST" to "1.2"), "m/b.txt" to emptyList()))
-
-        val added = index.added("TEST", mapOf("m/a.txt" to "1.3", "m/b.txt" to "1.4"))
-
-        assertEquals(listOf("TEST"), added.tagsOf("m/a.txt", "1.2"))
-        assertEquals(emptyList<String>(), added.tagsOf("m/a.txt", "1.3"))
-        assertEquals(listOf("TEST"), added.tagsOf("m/b.txt", "1.4"))
-    }
-
-    @Test
-    @DisplayName("A new load of a module replaces only that module's paths")
+    @DisplayName("New load replaces only its module")
     fun newLoadReplacesTheModule() {
         val index = TagIndex.build(mapOf("m/a.txt" to listOf("OLD" to "1.1"), "other/c.txt" to listOf("KEEP" to "1.1")))
 
@@ -90,7 +47,7 @@ class TagIndexTest {
     }
 
     @Test
-    @DisplayName("A module whose tags were not read is not untagged while another module of the root is loaded")
+    @DisplayName("Module not read is not untagged")
     fun moduleNotReadIsNotUntagged() {
         val index = TagIndex.EMPTY.replacing("m", TagIndex.build(mapOf("m/a.txt" to emptyList())))
 
@@ -100,15 +57,10 @@ class TagIndexTest {
     }
 
     @Test
-    @DisplayName("An unknown RCS file has no repository path")
-    fun unknownRcsFile() {
-        assertNull(TagIndex.repositoryPath("/c/repo", "/elsewhere/m/a.txt,v"))
-    }
-
-    @Test
-    @DisplayName("RCS file name in another form is found by its module")
+    @DisplayName("RCS file name in another form")
     fun rcsFileInAnotherForm() {
-        assertEquals("m/dir/gone.txt", TagIndex.repositoryPath("/c/repo", "C:/cvs/repo/m/dir/Attic/gone.txt,v", "m"))
+        assertEquals("m/dir/gone.txt", TagIndex.repositoryPath("/c/repo", "C:/cvs/repo/m/dir/Attic/gone.txt,v", "m"), "found by its module")
+        assertNull(TagIndex.repositoryPath("/c/repo", "/elsewhere/m/a.txt,v"), "a file outside the repository is ignored")
     }
 
     companion object {
@@ -183,12 +135,5 @@ class TagIndexTest {
                 "",
             ),
         ).map { Arguments.of(it) }
-
-        @JvmStatic
-        fun rcsFiles(): List<Arguments> = listOf(
-            Arguments.of("/c/repo/m/a.txt,v", "m/a.txt"),
-            Arguments.of("/c/repo/m/dir/b.txt,v", "m/dir/b.txt"),
-            Arguments.of("/c/repo/m/dir/Attic/gone.txt,v", "m/dir/gone.txt"),
-        )
     }
 }
