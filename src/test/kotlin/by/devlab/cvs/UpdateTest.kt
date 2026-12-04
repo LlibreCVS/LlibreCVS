@@ -30,30 +30,28 @@ class UpdateTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
     @Test
-    @DisplayName("Update brings another user's change")
-    fun updateBringsAnotherUsersChange() {
+    @DisplayName("Update brings another user's change; Update brings a newly added file; Update keeps local edits")
+    fun updateBringsChangesAndAddedFilesAndKeepsLocalEdits() {
         val (a, b) = twoWorkingCopies("update-change", Charsets.UTF_8)
+        TestData.edit(a.resolve("план.txt"), "план\nправка alice, не закоммичена\n".toByteArray())
         TestData.edit(b.resolve("заметки.txt"), "первая строка\nстрока от bob\n".toByteArray())
-        session.commit(project.get(), listOf(b.resolve("заметки.txt")), "bob меняет заметки")
-
-        session.update(project.get(), a)
-
-        assertEquals("первая строка\nстрока от bob\n", TestData.text(a.resolve("заметки.txt"), Charsets.UTF_8))
-        assertEquals("1.2", session.revision(a.resolve("заметки.txt")))
-    }
-
-    @Test
-    @DisplayName("Update brings a newly added file")
-    fun updateBringsANewlyAddedFile() {
-        val (a, b) = twoWorkingCopies("update-added", Charsets.UTF_8)
         val added = b.resolve("Новый файл.txt")
         TestData.write(added, "добавлено bob\n".toByteArray())
         session.add(project.get(), added)
-        session.commit(project.get(), listOf(added), "bob добавляет файл")
+        session.commit(project.get(), listOf(b.resolve("заметки.txt"), added), "bob меняет заметки и добавляет файл")
 
         session.update(project.get(), a)
 
-        assertEquals("добавлено bob\n", TestData.text(a.resolve("Новый файл.txt"), Charsets.UTF_8))
+        scenario("Update brings another user's change") {
+            assertEquals("первая строка\nстрока от bob\n", TestData.text(a.resolve("заметки.txt"), Charsets.UTF_8))
+            assertEquals("1.2", session.revision(a.resolve("заметки.txt")))
+        }
+        scenario("Update brings a newly added file") {
+            assertEquals("добавлено bob\n", TestData.text(a.resolve("Новый файл.txt"), Charsets.UTF_8))
+        }
+        scenario("Update keeps local edits") {
+            assertEquals("план\nправка alice, не закоммичена\n", TestData.text(a.resolve("план.txt"), Charsets.UTF_8))
+        }
     }
 
     // Review focus: a directory with a windows-1251 name, added by another user, must arrive.
@@ -75,18 +73,13 @@ class UpdateTest {
         assertEquals("1.1", session.revision(a.resolve("Новая папка/Приказ №1.txt"), WINDOWS_1251))
     }
 
-    @Test
-    @DisplayName("Update keeps local edits")
-    fun updateKeepsLocalEdits() {
-        val (a, b) = twoWorkingCopies("update-local", Charsets.UTF_8)
-        TestData.edit(a.resolve("заметки.txt"), "первая строка\nправка alice, не закоммичена\n".toByteArray())
-        TestData.edit(b.resolve("план.txt"), "план от bob\n".toByteArray())
-        session.commit(project.get(), listOf(b.resolve("план.txt")), "bob меняет план")
-
-        session.update(project.get(), a)
-
-        assertEquals("первая строка\nправка alice, не закоммичена\n", TestData.text(a.resolve("заметки.txt"), Charsets.UTF_8))
-        assertEquals("план от bob\n", TestData.text(a.resolve("план.txt"), Charsets.UTF_8))
+    /** Runs [checks] and reports a failure under the scenario [name]. */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
     }
 
     /** Imports a two-file module, checks it out as `alice` (A) and `bob` (B), and maps both copies to CVS. */

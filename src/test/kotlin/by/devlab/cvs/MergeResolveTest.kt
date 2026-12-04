@@ -39,41 +39,41 @@ class MergeResolveTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
     @Test
-    @DisplayName("CVS offers a merge provider")
-    fun cvsOffersAMergeProvider() {
+    @DisplayName("CVS offers a merge provider; Conflict sides are loaded in the file's encoding; Resolved file leaves the conflict status")
+    fun mergeProviderLoadsConflictSidesAndResolvesTheConflict() {
+        val file = conflicted("merge-resolve")
         val vcs = CvsVcs2.getInstance(project.get())
 
         val provider = vcs.mergeProvider
+        scenario("CVS offers a merge provider") {
+            assertNotNull(provider, "the CVS VCS offers no merge provider")
+            assertSame(provider, vcs.mergeProvider)
+        }
+        checkNotNull(provider)
 
-        assertNotNull(provider, "the CVS VCS offers no merge provider")
-        assertSame(provider, vcs.mergeProvider)
+        scenario("Conflict sides are loaded in the file's encoding") {
+            val data = provider.loadRevisions(file)
+            val current = String(data.CURRENT, WINDOWS_1251)
+            val last = String(data.LAST, WINDOWS_1251)
+            assertEquals("заголовок\nстрока ствола\n", current)
+            assertEquals("заголовок\nстрока ветки\n", last)
+            assertFalse(listOf(current, last).any { it.contains("<<<<<<<") || it.contains(">>>>>>>") || it.contains("=======") })
+        }
+
+        scenario("Resolved file leaves the conflict status") {
+            assertEquals(FileStatus.MERGED_WITH_CONFLICTS, CvsStatusProvider.getStatus(file))
+            provider.conflictResolvedForFile(file)
+            assertNotEquals(FileStatus.MERGED_WITH_CONFLICTS, CvsStatusProvider.getStatus(file))
+        }
     }
 
-    @Test
-    @DisplayName("Conflict sides are loaded in the file's encoding")
-    fun conflictSidesAreLoadedInTheFilesEncoding() {
-        val file = conflicted("merge-resolve-sides")
-        val provider = checkNotNull(CvsVcs2.getInstance(project.get()).mergeProvider) { "the CVS VCS offers no merge provider" }
-
-        val data = provider.loadRevisions(file)
-
-        val current = String(data.CURRENT, WINDOWS_1251)
-        val last = String(data.LAST, WINDOWS_1251)
-        assertEquals("заголовок\nстрока ствола\n", current)
-        assertEquals("заголовок\nстрока ветки\n", last)
-        assertFalse(listOf(current, last).any { it.contains("<<<<<<<") || it.contains(">>>>>>>") || it.contains("=======") })
-    }
-
-    @Test
-    @DisplayName("Resolved file leaves the conflict status")
-    fun resolvedFileLeavesTheConflictStatus() {
-        val file = conflicted("merge-resolve-status")
-        assertEquals(FileStatus.MERGED_WITH_CONFLICTS, CvsStatusProvider.getStatus(file))
-        val provider = checkNotNull(CvsVcs2.getInstance(project.get()).mergeProvider) { "the CVS VCS offers no merge provider" }
-
-        provider.conflictResolvedForFile(file)
-
-        assertNotEquals(FileStatus.MERGED_WITH_CONFLICTS, CvsStatusProvider.getStatus(file))
+    /** Runs [checks] and reports a failure under the scenario [name]. */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
     }
 
     /** Alice's copy of [FILE] after merging BR, with one conflicting line; the file's charset is windows-1251. */

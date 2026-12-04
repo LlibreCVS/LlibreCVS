@@ -30,51 +30,50 @@ class CheckoutTest {
     }
 
     @Test
-    @DisplayName("Checkout keeps UTF-8 Cyrillic names and text")
-    fun checkoutKeepsUtf8CyrillicNamesAndText() {
-        assertCheckoutKeepsTexts("checkout-utf8", Charsets.UTF_8)
+    @DisplayName("Checkout keeps UTF-8 Cyrillic names and text; Checkout keeps binary files intact; Real password file stays untouched")
+    fun checkoutKeepsUtf8TextsAndBinaryFilesAndLeavesThePasswordFile() {
+        val before = session.realPasswordFileFingerprint()
+        val (source, workingCopy) = importAndCheckOut("checkout-utf8", Charsets.UTF_8)
+
+        scenario("Checkout keeps UTF-8 Cyrillic names and text") {
+            assertCheckoutKeptTexts("checkout-utf8", Charsets.UTF_8, source, workingCopy)
+        }
+        scenario("Checkout keeps binary files intact") {
+            val expected = source.resolve(TestData.BINARY).readBytes()
+            assertArrayEquals(expected, workingCopy.resolve(TestData.BINARY).readBytes())
+        }
+        scenario("Real password file stays untouched") {
+            val passFile = CvsApplicationLevelConfiguration.getInstance().passFile.toPath().toAbsolutePath().normalize()
+            assertTrue(passFile.startsWith(TestCvsServer.WORK_ROOT), "$passFile")
+            assertEquals(before, session.realPasswordFileFingerprint())
+        }
     }
 
     @Test
     @DisplayName("Checkout keeps windows-1251 Cyrillic names and text")
     fun checkoutKeepsWindows1251CyrillicNamesAndText() {
-        assertCheckoutKeepsTexts("checkout-cp1251", WINDOWS_1251)
+        val (source, workingCopy) = importAndCheckOut("checkout-cp1251", WINDOWS_1251)
+        assertCheckoutKeptTexts("checkout-cp1251", WINDOWS_1251, source, workingCopy)
     }
 
-    @Test
-    @DisplayName("Checkout keeps binary files intact")
-    fun checkoutKeepsBinaryFilesIntact() {
-        session.useEncoding(Charsets.UTF_8)
-        val source = TestData.seed(session.newDirectory("checkout-binary-seed"), Charsets.UTF_8)
-        session.importModule("alice", source, "checkout-binary", binaryExtensions = listOf("bin"))
-
-        val workingCopy = session.checkout("alice", "checkout-binary", session.newDirectory("checkout-binary-wc"))
-
-        val expected = source.resolve(TestData.BINARY).readBytes()
-        assertArrayEquals(expected, workingCopy.resolve(TestData.BINARY).readBytes())
+    /** Runs [checks] and reports a failure under the scenario [name]. */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
     }
 
-    @Test
-    @DisplayName("Real password file stays untouched")
-    fun realPasswordFileStaysUntouched() {
-        val before = session.realPasswordFileFingerprint()
-        session.useEncoding(Charsets.UTF_8)
-        val source = TestData.seed(session.newDirectory("checkout-password-seed"), Charsets.UTF_8)
-        session.importModule("bob", source, "checkout-password", binaryExtensions = listOf("bin"))
-        session.checkout("bob", "checkout-password", session.newDirectory("checkout-password-wc"))
-
-        val passFile = CvsApplicationLevelConfiguration.getInstance().passFile.toPath().toAbsolutePath().normalize()
-        assertTrue(passFile.startsWith(TestCvsServer.WORK_ROOT), "$passFile")
-        assertEquals(before, session.realPasswordFileFingerprint())
-    }
-
-    private fun assertCheckoutKeepsTexts(module: String, charset: Charset) {
+    /** With the CVS encoding [charset]: imports the seed module as `alice` and checks it out; returns (seed, working copy). */
+    private fun importAndCheckOut(module: String, charset: Charset): Pair<Path, Path> {
         session.useEncoding(charset)
         val source = TestData.seed(session.newDirectory("$module-seed"), charset)
         session.importModule("alice", source, module, binaryExtensions = listOf("bin"))
+        return source to session.checkout("alice", module, session.newDirectory("$module-wc"))
+    }
 
-        val workingCopy = session.checkout("alice", module, session.newDirectory("$module-wc"))
-
+    private fun assertCheckoutKeptTexts(module: String, charset: Charset, source: Path, workingCopy: Path) {
         assertEquals(names(source), names(workingCopy))
         // The fixture converts names symmetrically, so the round trip alone would not notice a plugin that ignored
         // its encoding setting: the names must also arrive on the server as the right text, and CVS/Entries must
