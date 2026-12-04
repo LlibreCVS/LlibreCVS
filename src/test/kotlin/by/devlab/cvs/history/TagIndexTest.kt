@@ -95,6 +95,12 @@ class TagIndexTest {
         assertNull(TagIndex.repositoryPath("/c/repo", "/elsewhere/m/a.txt,v"))
     }
 
+    @Test
+    @DisplayName("RCS file name in another form is found by its module")
+    fun rcsFileInAnotherForm() {
+        assertEquals("m/dir/gone.txt", TagIndex.repositoryPath("/c/repo", "C:/cvs/repo/m/dir/Attic/gone.txt,v", "m"))
+    }
+
     companion object {
         private fun file(path: String, revision: String, removal: Boolean = false) = FileRevision(path, revision, removal, 0)
 

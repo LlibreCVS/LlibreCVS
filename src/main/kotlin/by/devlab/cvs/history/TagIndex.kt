@@ -85,16 +85,20 @@ class TagIndex private constructor(private val tags: Map<String, Map<String, Lis
         /**
          * The repository path (`module/dir/file.txt`) of the RCS file [rcsFile] (e.g.
          * `/repository/module/dir/Attic/file.txt,v`) of [repository], or null when it lies outside it. A removed
-         * file lives in the Attic directory next to it, which only upstream's `RevisionWrapper` strips too.
+         * file lives in the Attic directory next to it, which upstream's `RevisionWrapper` strips too. A server that
+         * names the RCS file in another form gets the path from the first occurrence of [module], as upstream's
+         * `LogInformationWrapper.wrap` does, so that the paths agree with the changesets'.
          */
-        fun repositoryPath(repository: String, rcsFile: String): String? {
+        fun repositoryPath(repository: String, rcsFile: String, module: String? = null): String? {
             var name = rcsFile.replace('\\', '/').removeSuffix(",v")
             val slash = name.lastIndexOf('/')
             if (slash >= 0 && name.substring(0, slash).endsWith("/Attic")) {
                 name = name.substring(0, slash - "/Attic".length) + name.substring(slash)
             }
             val root = repository.replace('\\', '/').trimEnd('/') + "/"
-            return if (name.startsWith(root)) name.removePrefix(root) else null
+            if (name.startsWith(root)) return name.removePrefix(root)
+            val index = if (module.isNullOrEmpty()) -1 else name.indexOf(module)
+            return if (index >= 0) name.substring(index).trimStart('/') else null
         }
     }
 }
