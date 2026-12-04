@@ -4,11 +4,13 @@ import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import com.intellij.cvsSupport2.changeBrowser.CvsCommittedChangesProvider
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.vcs.FileStatus
 import com.intellij.openapi.vcs.changes.committed.ChangeListFilteringStrategy
 import com.intellij.openapi.vcs.changes.committed.CommittedChangeListDecorator
 import com.intellij.openapi.vcs.changes.committed.CommittedChangeListsListener
 import com.intellij.openapi.vcs.changes.committed.CommittedChangesFilterKey
 import com.intellij.openapi.vcs.changes.committed.DecoratorManager
+import com.intellij.ui.JBColor
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.junit5.fixture.tempPathFixture
@@ -75,6 +77,50 @@ class RepositoryTagsViewTest {
         assertTrue(installed.single() is TagRowDecorator, "$installed")
         assertTrue(repaints > 0)
         assertEquals(emptyList<CommittedChangeListDecorator>(), manager.decorators)
+    }
+
+    @Test
+    @DisplayName("Tagged file shows its tags")
+    fun taggedFileShowsItsTags() {
+        val changeset = changeset(file("m/a.txt", "1.2"))
+        tags.put(root(changeset), TagIndex.build(mapOf("m/a.txt" to listOf("TEST" to "1.2", "D482026" to "1.2"))))
+
+        val change = changeset.changes.single()
+
+        assertEquals("D482026, TEST", change.getOriginText(project.get()))
+        assertEquals(FileStatus.MODIFIED, change.fileStatus)
+    }
+
+    @Test
+    @DisplayName("Untagged file is red")
+    fun untaggedFileIsRed() {
+        val changeset = changeset(file("m/b.txt", "1.3"))
+        tags.put(root(changeset), TagIndex.build(mapOf("m/a.txt" to listOf("TEST" to "1.2"))))
+
+        val change = changeset.changes.single()
+
+        assertEquals(TaggedChange.UNTAGGED, change.fileStatus)
+        assertEquals(JBColor.RED, change.fileStatus.color)
+        assertNull(change.getOriginText(project.get()))
+    }
+
+    @Test
+    @DisplayName("Removed file is not red")
+    fun removedFileIsNotRed() {
+        val changeset = changeset(file("m/gone.txt", "1.2", "dead"))
+        tags.put(root(changeset), TagIndex.build(mapOf("m/a.txt" to listOf("TEST" to "1.2"))))
+
+        assertEquals(FileStatus.DELETED, changeset.changes.single().fileStatus)
+    }
+
+    @Test
+    @DisplayName("Nothing shown before the tags are loaded")
+    fun nothingShownBeforeTheTagsAreLoaded() {
+        val changeset = changeset(file("m/b.txt", "1.3"), file("m/c.txt", "1.1", added = true))
+
+        assertEquals(listOf(FileStatus.MODIFIED, FileStatus.ADDED), changeset.changes.map { it.fileStatus })
+        assertEquals(listOf(null, null), changeset.changes.map { it.getOriginText(project.get()) })
+        assertEquals("", tags.rowText(changeset))
     }
 
     private class RecordingDecoratorManager : DecoratorManager {
