@@ -1,6 +1,7 @@
 package by.devlab
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -62,9 +63,31 @@ class ForkSandboxTest {
             setProperty("idea.log.path", "C:/sandbox/log-test")
         }
 
-        ForkSandbox.configure(properties)
+        val lock = ForkSandbox.redirect(properties) { error("no slot may be claimed outside a Gradle worker") }
 
+        assertNull(lock)
         assertEquals("C:/sandbox/system-test", properties.getProperty("idea.system.path"))
         assertEquals("C:/sandbox/log-test", properties.getProperty("idea.log.path"))
+    }
+
+    @Test
+    @DisplayName("A Gradle worker gets its slot's directories")
+    fun aGradleWorkerGetsItsSlotsDirectories() {
+        val system = dir.resolve("system-test").toString()
+        val log = dir.resolve("log-test").toString()
+        val properties = Properties().apply {
+            setProperty("org.gradle.test.worker", "7")
+            setProperty("idea.system.path", system)
+            setProperty("idea.log.path", log)
+        }
+        val held = hold(Path.of(system), 1)
+        try {
+            val lock = ForkSandbox.redirect(properties, ForkSandbox::claimSlot)
+            release(lock!!)
+            assertEquals("$system-slot2", properties.getProperty("idea.system.path"))
+            assertEquals("$log-slot2", properties.getProperty("idea.log.path"))
+        } finally {
+            release(held)
+        }
     }
 }
