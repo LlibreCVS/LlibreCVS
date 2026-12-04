@@ -43,7 +43,7 @@ class TagNameTest {
     }
 
     @Test
-    @DisplayName("RCS file names map to the exact changeset path")
+    @DisplayName("Nested paths tagged by their own revisions")
     fun rcsFileNamesMapToTheExactChangesetPath() {
         val paths = listOf("m/src/a.txt", "m/x/src/a.txt", "n/a.txt", "x/n/a.txt")
 

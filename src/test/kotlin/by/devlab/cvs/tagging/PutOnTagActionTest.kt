@@ -46,47 +46,33 @@ class PutOnTagActionTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
     @Test
-    @DisplayName("Action enabled for one trunk changeset")
-    fun actionEnabledForOneTrunkChangeset() {
-        val copy = module("action-trunk")
-        edit(copy, "trunk edit")
-
-        assertTrue(enabled(changeset(copy, "trunk edit")))
-    }
-
-    @Test
-    @DisplayName("Action enabled for a trunk changeset that became a branch point")
-    fun actionEnabledForATrunkChangesetThatBecameABranchPoint() {
-        val copy = module("action-branch-point")
-        edit(copy, "trunk edit")
-        session.branch("action-branch-point", "BR")
-        val branch = session.checkout("alice", "action-branch-point", session.newDirectory("action-branch-point-br"), tag = "BR")
-        session.mapToCvs(project.get(), branch)
-        edit(branch, "branch edit")
-
-        assertTrue(enabled(changeset(copy, "trunk edit")))
-    }
-
-    @Test
-    @DisplayName("Action disabled for several changesets")
-    fun actionDisabledForSeveralChangesets() {
-        val copy = module("action-several")
+    @DisplayName(
+        "Action enabled for one trunk changeset; Action enabled for a trunk changeset that became a branch point; " +
+            "Action disabled for several changesets; Action disabled for a branch changeset"
+    )
+    fun actionEnablement() {
+        val copy = module("action-enablement")
         edit(copy, "first edit")
-        edit(copy, "second edit")
-
-        assertFalse(enabled(changeset(copy, "first edit"), changeset(copy, "second edit")))
-    }
-
-    @Test
-    @DisplayName("Action disabled for a branch changeset")
-    fun actionDisabledForABranchChangeset() {
-        val copy = module("action-branch")
-        session.branch("action-branch", "BR")
-        val branch = session.checkout("alice", "action-branch", session.newDirectory("action-branch-br"), tag = "BR")
+        edit(copy, "trunk edit")
+        session.branch("action-enablement", "BR")
+        val branch = session.checkout("alice", "action-enablement", session.newDirectory("action-enablement-br"), tag = "BR")
         session.mapToCvs(project.get(), branch)
         edit(branch, "branch edit")
+        val first = changeset(copy, "first edit")
+        val branchPoint = changeset(copy, "trunk edit")
 
-        assertFalse(enabled(changeset(branch, "branch edit")))
+        scenario("Action enabled for one trunk changeset") {
+            assertTrue(enabled(first))
+        }
+        scenario("Action enabled for a trunk changeset that became a branch point") {
+            assertTrue(enabled(branchPoint))
+        }
+        scenario("Action disabled for several changesets") {
+            assertFalse(enabled(first, branchPoint))
+        }
+        scenario("Action disabled for a branch changeset") {
+            assertFalse(enabled(changeset(branch, "branch edit")))
+        }
     }
 
     @Test
@@ -122,30 +108,37 @@ class PutOnTagActionTest {
         val copy = module("action-error")
         edit(copy, "edit of two files")
         val changeset = changeset(copy, "edit of two files")
-        Files.move(session.server.repositoryFile("action-error"), session.server.repositoryFile("action-error-gone"))
 
-        val notification = perform(changeset, TagRequest("TEST", move = true))
-
-        assertEquals(NotificationType.ERROR, notification.type)
-        assertTrue("action-error" in notification.content, notification.content)
-    }
-
-    @Test
-    @DisplayName("Server error is reported when the root is offline")
-    fun serverErrorIsReportedWhenTheRootIsOffline() {
-        val copy = module("action-offline")
-        edit(copy, "edit of two files")
-        val changeset = changeset(copy, "edit of two files")
         // The plugin takes a root offline when the user cancels a login; no command runs then.
         val settings = changeset.environment as CvsConnectionSettings
         settings.setOffline(true)
         try {
             val notification = perform(changeset, TagRequest("TEST", move = true))
 
-            assertEquals(NotificationType.ERROR, notification.type, notification.content)
-            assertNull(session.tagOf("action-offline/one.txt", "TEST"))
+            scenario("Server error is reported (offline root)") {
+                assertEquals(NotificationType.ERROR, notification.type, notification.content)
+                assertNull(session.tagOf("action-error/one.txt", "TEST"))
+            }
         } finally {
             settings.setOffline(false)
+        }
+
+        Files.move(session.server.repositoryFile("action-error"), session.server.repositoryFile("action-error-gone"))
+
+        val notification = perform(changeset, TagRequest("TEST", move = true))
+
+        scenario("Server error is reported (module gone)") {
+            assertEquals(NotificationType.ERROR, notification.type)
+            assertTrue("action-error" in notification.content, notification.content)
+        }
+    }
+
+    /** Runs the checks of [name], naming that scenario in any failure (test-diet-changesets design decision 5). */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
         }
     }
 

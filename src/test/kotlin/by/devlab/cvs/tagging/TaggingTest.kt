@@ -36,17 +36,24 @@ class TaggingTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
     @Test
-    @DisplayName("New tag on the changeset's files")
+    @DisplayName("New tag on the changeset's files; Working copy is untouched")
     fun newTagOnTheChangesetsFiles() {
         val copy = module("tag-new", "one.txt", "two.txt", "three.txt")
         edit(copy, "one.txt", "two.txt", message = "edit of two files")
+        val changeset = changeset(copy, "edit of two files")
+        val before = snapshot(copy)
 
-        val result = tag(copy, "edit of two files", "TEST", move = true)
+        val result = ChangesetTagger(project.get()).tag(changeset, "TEST", move = true)
 
-        assertEquals("1.2", session.tagOf("tag-new/one.txt", "TEST"))
-        assertEquals("1.2", session.tagOf("tag-new/two.txt", "TEST"))
-        assertNull(session.tagOf("tag-new/three.txt", "TEST"))
-        assertEquals(TagResult("TEST", 2, emptyList(), emptyList(), null), result)
+        scenario("New tag on the changeset's files") {
+            assertEquals("1.2", session.tagOf("tag-new/one.txt", "TEST"))
+            assertEquals("1.2", session.tagOf("tag-new/two.txt", "TEST"))
+            assertNull(session.tagOf("tag-new/three.txt", "TEST"))
+            assertEquals(TagResult("TEST", 2, emptyList(), emptyList(), null), result)
+        }
+        scenario("Working copy is untouched") {
+            assertEquals(before, snapshot(copy))
+        }
     }
 
     @Test
@@ -63,33 +70,29 @@ class TaggingTest {
     }
 
     @Test
-    @DisplayName("Existing tag moved when Move is on")
-    fun existingTagMovedWhenMoveIsOn() {
+    @DisplayName("Existing tag kept when Move is off; Existing tag moved when Move is on")
+    fun existingTagKeptOrMoved() {
         val copy = module("tag-move", "one.txt", "two.txt")
         editWithTag(copy, "TEST", "one.txt", "two.txt", message = "tagged edit")
         edit(copy, "one.txt", "two.txt", message = "later edit")
 
-        val result = tag(copy, "later edit", "TEST", move = true)
+        val kept = tag(copy, "later edit", "TEST", move = false)
 
-        assertEquals("1.3", session.tagOf("tag-move/one.txt", "TEST"))
-        assertEquals("1.3", session.tagOf("tag-move/two.txt", "TEST"))
-        assertEquals(TagResult("TEST", 2, emptyList(), emptyList(), null), result)
-    }
+        scenario("Existing tag kept when Move is off") {
+            assertEquals("1.2", session.tagOf("tag-move/one.txt", "TEST"))
+            assertEquals("1.2", session.tagOf("tag-move/two.txt", "TEST"))
+            assertEquals(listOf("tag-move/one.txt", "tag-move/two.txt"), kept.notMoved.sorted(), "$kept")
+            assertEquals(2, kept.unchangedMessages.size, "${kept.unchangedMessages}")
+            assertNull(kept.error)
+        }
 
-    @Test
-    @DisplayName("Existing tag kept when Move is off")
-    fun existingTagKeptWhenMoveIsOff() {
-        val copy = module("tag-keep", "one.txt", "two.txt")
-        editWithTag(copy, "TEST", "one.txt", "two.txt", message = "tagged edit")
-        edit(copy, "one.txt", "two.txt", message = "later edit")
+        val moved = tag(copy, "later edit", "TEST", move = true)
 
-        val result = tag(copy, "later edit", "TEST", move = false)
-
-        assertEquals("1.2", session.tagOf("tag-keep/one.txt", "TEST"))
-        assertEquals("1.2", session.tagOf("tag-keep/two.txt", "TEST"))
-        assertEquals(listOf("tag-keep/one.txt", "tag-keep/two.txt"), result.notMoved.sorted(), "$result")
-        assertEquals(2, result.unchangedMessages.size, "${result.unchangedMessages}")
-        assertNull(result.error)
+        scenario("Existing tag moved when Move is on") {
+            assertEquals("1.3", session.tagOf("tag-move/one.txt", "TEST"))
+            assertEquals("1.3", session.tagOf("tag-move/two.txt", "TEST"))
+            assertEquals(TagResult("TEST", 2, emptyList(), emptyList(), null), moved)
+        }
     }
 
     @Test
@@ -105,20 +108,6 @@ class TaggingTest {
         assertEquals("1.3", session.tagOf("tag-deleted/one.txt", "TEST"))
         assertEquals("1.2", session.tagOf("tag-deleted/two.txt", "TEST"))
         assertEquals(TagResult("TEST", 1, emptyList(), emptyList(), null, keptRemoved = 1), result)
-    }
-
-    @Test
-    @DisplayName("Working copy is untouched")
-    fun workingCopyIsUntouched() {
-        val copy = module("tag-untouched", "one.txt", "two.txt")
-        edit(copy, "one.txt", "two.txt", message = "edit of two files")
-        val changeset = changeset(copy, "edit of two files")
-        val before = snapshot(copy)
-
-        ChangesetTagger(project.get()).tag(changeset, "TEST", move = true)
-
-        assertEquals(before, snapshot(copy))
-        assertEquals("1.2", session.tagOf("tag-untouched/one.txt", "TEST"))
     }
 
     @Test
@@ -207,4 +196,13 @@ class TaggingTest {
                 root.relativize(it).toString() to (it.readBytes().toList() to Files.getLastModifiedTime(it).toMillis())
             }
         }
+
+    /** Runs the checks of [name], naming that scenario in any failure (test-diet-changesets design decision 5). */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
+    }
 }
