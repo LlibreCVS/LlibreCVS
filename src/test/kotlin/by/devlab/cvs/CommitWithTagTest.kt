@@ -36,20 +36,34 @@ class CommitWithTagTest {
 
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
+    // Review focus: CRLF must be stored as LF and come back as the same lines in a second working copy.
     @Test
-    @DisplayName("Commit creates new revisions")
-    fun commitCreatesNewRevisions() {
+    @DisplayName("Commit creates new revisions; New binary file is committed as binary; CRLF text file round-trips")
+    fun commitCreatesNewRevisionsKeepsBinaryAndRoundTripsCrlf() {
         val copy = workingCopy("commit-revisions")
-        TestData.edit(copy.resolve("один.txt"), "один, правка\n".toByteArray())
+        TestData.edit(copy.resolve("один.txt"), "один, правка\r\nстрока 2\r\n".toByteArray())
         TestData.edit(copy.resolve("два.txt"), "два, правка\n".toByteArray())
+        val binary = copy.resolve("схема.bin")
+        TestData.write(binary, TestData.binary())
+        session.add(project.get(), binary)
 
-        session.commit(project.get(), listOf(copy.resolve("один.txt"), copy.resolve("два.txt")), "правка двух файлов")
+        session.commit(project.get(), listOf(copy.resolve("один.txt"), copy.resolve("два.txt"), binary), "правка двух файлов и схема")
 
         val fresh = session.checkout("bob", "commit-revisions", session.newDirectory("commit-revisions-fresh"))
-        assertEquals("один, правка\n", TestData.text(fresh.resolve("один.txt"), Charsets.UTF_8))
-        assertEquals("два, правка\n", TestData.text(fresh.resolve("два.txt"), Charsets.UTF_8))
-        assertEquals("1.2", session.revision(fresh.resolve("один.txt")))
-        assertEquals("1.2", session.revision(fresh.resolve("два.txt")))
+        scenario("Commit creates new revisions") {
+            assertEquals("два, правка\n", TestData.text(fresh.resolve("два.txt"), Charsets.UTF_8))
+            assertEquals("1.2", session.revision(fresh.resolve("один.txt")))
+            assertEquals("1.2", session.revision(fresh.resolve("два.txt")))
+        }
+        scenario("New binary file is committed as binary") {
+            assertArrayEquals(TestData.binary(), fresh.resolve("схема.bin").readBytes())
+            assertEquals("-kb", session.keywordSubstitution(fresh.resolve("схема.bin")))
+        }
+        scenario("CRLF text file round-trips") {
+            assertEquals("один, правка\nстрока 2\n", TestData.text(fresh.resolve("один.txt"), Charsets.UTF_8))
+            val stored = Files.readAllBytes(session.server.repositoryFile("commit-revisions/один.txt,v"))
+            assertTrue(stored.none { it == '\r'.code.toByte() }, "the repository file holds CR bytes")
+        }
     }
 
     @Test
@@ -70,68 +84,31 @@ class CommitWithTagTest {
     }
 
     @Test
-    @DisplayName("New binary file is committed as binary")
-    fun newBinaryFileIsCommittedAsBinary() {
-        val copy = workingCopy("commit-binary")
-        val binary = copy.resolve("схема.bin")
-        TestData.write(binary, TestData.binary())
-        session.add(project.get(), binary)
-
-        session.commit(project.get(), listOf(binary), "двоичный файл")
-
-        val fresh = session.checkout("bob", "commit-binary", session.newDirectory("commit-binary-fresh"))
-        assertArrayEquals(TestData.binary(), fresh.resolve("схема.bin").readBytes())
-        assertEquals("-kb", session.keywordSubstitution(fresh.resolve("схема.bin")))
-    }
-
-    // Review focus: CRLF must be stored as LF and come back as the same lines in a second working copy.
-    @Test
-    @DisplayName("CRLF text file round-trips")
-    fun crlfTextFileRoundTrips() {
-        val copy = workingCopy("commit-crlf")
-        TestData.edit(copy.resolve("один.txt"), "строка 1\r\nстрока 2\r\n".toByteArray())
-
-        session.commit(project.get(), listOf(copy.resolve("один.txt")), "CRLF")
-
-        val fresh = session.checkout("bob", "commit-crlf", session.newDirectory("commit-crlf-fresh"))
-        assertEquals("строка 1\nстрока 2\n", TestData.text(fresh.resolve("один.txt"), Charsets.UTF_8))
-        val stored = Files.readAllBytes(session.server.repositoryFile("commit-crlf/один.txt,v"))
-        assertTrue(stored.none { it == '\r'.code.toByte() }, "the repository file holds CR bytes")
-    }
-
-    /** Imports a three-file module, checks it out as `alice` and maps the copy to CVS. */
-    @Test
-    @DisplayName("Week tag marks the committed revisions")
-    fun weekTagMarksTheCommittedRevisions() {
+    @DisplayName("Week tag marks the committed revisions; A second commit in the same week moves the week tag")
+    fun weekTagMarksTheCommittedRevisionsAndASecondCommitMovesIt() {
         val copy = workingCopy("commit-week")
-        TestData.edit(copy.resolve("один.txt"), "один, неделя\n".toByteArray())
-        TestData.edit(copy.resolve("два.txt"), "два, неделя\n".toByteArray())
-
-        commitWithWeekTag(listOf(copy.resolve("один.txt"), copy.resolve("два.txt")), "правка недели", otherTag = "OTHER_TAG")
-
-        val week = WeekTag.current()
-        assertEquals("1.2", session.tagOf("commit-week/один.txt", week))
-        assertEquals("1.2", session.tagOf("commit-week/два.txt", week))
-        assertNull(session.tagOf("commit-week/три.txt", week), "три.txt was not committed and must not carry $week")
-        for (file in listOf("один.txt", "два.txt", "три.txt")) {
-            assertNull(session.tagOf("commit-week/$file", "OTHER_TAG"), "the tag-after-commit name must not be used")
-        }
-    }
-
-    @Test
-    @DisplayName("A second commit in the same week moves the week tag")
-    fun aSecondCommitInTheSameWeekMovesTheWeekTag() {
-        val copy = workingCopy("commit-week-move")
         TestData.edit(copy.resolve("один.txt"), "один, первая\n".toByteArray())
         TestData.edit(copy.resolve("два.txt"), "два, первая\n".toByteArray())
-        commitWithWeekTag(listOf(copy.resolve("один.txt"), copy.resolve("два.txt")), "первая правка недели")
-        TestData.edit(copy.resolve("один.txt"), "один, вторая\n".toByteArray())
+        val week = WeekTag.current()
 
+        commitWithWeekTag(listOf(copy.resolve("один.txt"), copy.resolve("два.txt")), "первая правка недели", otherTag = "OTHER_TAG")
+
+        scenario("Week tag marks the committed revisions") {
+            assertEquals("1.2", session.tagOf("commit-week/один.txt", week))
+            assertEquals("1.2", session.tagOf("commit-week/два.txt", week))
+            assertNull(session.tagOf("commit-week/три.txt", week), "три.txt was not committed and must not carry $week")
+            for (file in listOf("один.txt", "два.txt", "три.txt")) {
+                assertNull(session.tagOf("commit-week/$file", "OTHER_TAG"), "the tag-after-commit name must not be used")
+            }
+        }
+
+        TestData.edit(copy.resolve("один.txt"), "один, вторая\n".toByteArray())
         commitWithWeekTag(listOf(copy.resolve("один.txt")), "вторая правка недели")
 
-        val week = WeekTag.current()
-        assertEquals("1.3", session.tagOf("commit-week-move/один.txt", week))
-        assertEquals("1.2", session.tagOf("commit-week-move/два.txt", week))
+        scenario("A second commit in the same week moves the week tag") {
+            assertEquals("1.3", session.tagOf("commit-week/один.txt", week))
+            assertEquals("1.2", session.tagOf("commit-week/два.txt", week))
+        }
     }
 
     @Test
@@ -174,6 +151,16 @@ class CommitWithTagTest {
         }
     }
 
+    /** Runs [checks] and reports a failure under the scenario [name]. */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
+    }
+
+    /** Imports a three-file module, checks it out as `alice` and maps the copy to CVS. */
     private fun workingCopy(module: String): Path {
         session.useEncoding(Charsets.UTF_8)
         val seed = session.newDirectory("$module-seed")
