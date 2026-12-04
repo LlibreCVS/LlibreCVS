@@ -12,8 +12,8 @@ import java.nio.file.Path
 
 /**
  * Capability cvs-operations, requirement "Annotate attributes lines to revisions" (design decisions 12, 13):
- * `alice` commits a 4-line file, `bob` changes lines 2 and 3, and bob's copy is annotated through the VCS's
- * annotation provider.
+ * `alice` commits a 4-line Cyrillic file in windows-1251, `bob` changes lines 2 and 3, and bob's copy is annotated
+ * through the VCS's annotation provider.
  */
 @TestApplication
 class AnnotateTest {
@@ -29,35 +29,32 @@ class AnnotateTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
     @Test
-    @DisplayName("Annotate attributes lines to their revisions")
-    fun annotateAttributesLinesToTheirRevisions() {
-        val file = twoRevisions("annotate-revisions", Charsets.UTF_8, listOf("one", "two", "three", "four"), listOf("one", "TWO", "THREE", "four"))
-
-        val lines = session.annotate(project.get(), file)
-
-        assertEquals(
-            listOf(
-                CvsTestSession.AnnotatedLine("1.1", "alice", "one"),
-                CvsTestSession.AnnotatedLine("1.2", "bob", "TWO"),
-                CvsTestSession.AnnotatedLine("1.2", "bob", "THREE"),
-                CvsTestSession.AnnotatedLine("1.1", "alice", "four"),
-            ),
-            lines,
-        )
-    }
-
-    @Test
-    @DisplayName("Annotate keeps Cyrillic lines")
-    fun annotateKeepsCyrillicLines() {
+    @DisplayName("Annotate attributes lines to their revisions; Annotate keeps Cyrillic lines")
+    fun annotateAttributesLinesToTheirRevisionsAndKeepsCyrillicLines() {
         val before = listOf("Первая строка", "Вторая строка", "Третья строка", "Четвёртая строка")
         val after = listOf("Первая строка", "Вторая, изменена bob: ёЁ щЩ ъЪ", "Третья, изменена bob", "Четвёртая строка")
         val file = twoRevisions("annotate-cp1251", WINDOWS_1251, before, after)
 
         val lines = session.annotate(project.get(), file)
 
-        assertEquals(after, lines.map { it.text })
-        assertEquals(listOf("1.1", "1.2", "1.2", "1.1"), lines.map { it.revision })
-        assertEquals(listOf("alice", "bob", "bob", "alice"), lines.map { it.author })
+        scenario("Annotate attributes lines to their revisions") {
+            assertEquals(
+                listOf("1.1" to "alice", "1.2" to "bob", "1.2" to "bob", "1.1" to "alice"),
+                lines.map { it.revision to it.author },
+            )
+        }
+        scenario("Annotate keeps Cyrillic lines") {
+            assertEquals(after, lines.map { it.text })
+        }
+    }
+
+    /** Runs [checks] and reports a failure under the scenario [name]. */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
     }
 
     /**

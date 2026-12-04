@@ -28,29 +28,33 @@ class HistoryTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
     @Test
-    @DisplayName("History lists revisions with author and message")
-    fun historyListsRevisionsWithAuthorAndMessage() {
-        val file = twoRevisions("history-authors", Charsets.UTF_8, "created by alice", "second revision by bob")
-
-        val history = session.history(project.get(), file)
-
-        assertEquals(
-            listOf(
-                CvsTestSession.Revision("1.2", "bob", "second revision by bob"),
-                CvsTestSession.Revision("1.1", "alice", "created by alice"),
-            ),
-            history,
-        )
-    }
-
-    @Test
-    @DisplayName("History keeps a UTF-8 Cyrillic message")
-    fun historyKeepsAUtf8CyrillicMessage() {
+    @DisplayName("History lists revisions with author and message; History keeps a UTF-8 Cyrillic message")
+    fun historyListsRevisionsWithAuthorAndMessageAndKeepsAUtf8CyrillicMessage() {
         val file = twoRevisions("history-utf8", Charsets.UTF_8, "Создан отчёт", "Исправлена ошибка: ёЁ, щЩ, ъЪ")
 
         val history = session.history(project.get(), file)
 
-        assertEquals(listOf("Исправлена ошибка: ёЁ, щЩ, ъЪ", "Создан отчёт"), history.map { it.message })
+        scenario("History lists revisions with author and message") {
+            assertEquals(
+                listOf(
+                    CvsTestSession.Revision("1.2", "bob", "Исправлена ошибка: ёЁ, щЩ, ъЪ"),
+                    CvsTestSession.Revision("1.1", "alice", "Создан отчёт"),
+                ),
+                history,
+            )
+        }
+        scenario("History keeps a UTF-8 Cyrillic message") {
+            assertEquals(listOf("Исправлена ошибка: ёЁ, щЩ, ъЪ", "Создан отчёт"), history.map { it.message })
+        }
+    }
+
+    /** Runs [checks] and reports a failure under the scenario [name]. */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
     }
 
     @Test
