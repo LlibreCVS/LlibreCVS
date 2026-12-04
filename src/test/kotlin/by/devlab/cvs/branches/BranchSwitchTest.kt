@@ -25,7 +25,6 @@ import com.intellij.openapi.vcs.changes.Change
 import com.intellij.openapi.vcs.changes.ChangeList
 import com.intellij.openapi.vcs.changes.ChangeListListener
 import com.intellij.openapi.vcs.changes.ChangeListManagerImpl
-import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.changes.shelf.ShelveChangesManager
@@ -69,29 +68,45 @@ class BranchSwitchTest {
     private val prompts = TestPrompts()
 
     @Test
-    @DisplayName("Switch all roots; Report without conflicts offers no Resolve Conflicts")
+    @DisplayName("Switch all roots; Report without conflicts offers no Resolve Conflicts; No warning without changes")
     fun switchAllRoots() {
         val (a, b) = roots("all", branches = listOf("BR_RELEASE"))
 
         val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
 
         println(report?.text())
-        assertSticky(a, "BR_RELEASE")
-        assertSticky(b, "BR_RELEASE")
-        assertEquals(listOf(a.fileName.toString(), b.fileName.toString()), report!!.switched)
-        assertTrue(report.failed.isEmpty(), "${report.failed}")
-        assertTrue(report.actions.none { it is ReportAction.ResolveConflicts }, "${report.actions}")
+        assertEquals(emptyList<String>(), prompts.asked, "[No warning without changes] questions asked")
+        assertSticky(a, "BR_RELEASE", "Switch all roots")
+        assertSticky(b, "BR_RELEASE", "Switch all roots")
+        assertEquals(listOf(a.fileName.toString(), b.fileName.toString()), report!!.switched, "[Switch all roots] switched roots")
+        assertTrue(report.failed.isEmpty(), "[Switch all roots] failed roots: ${report.failed}")
+        assertTrue(
+            report.actions.none { it is ReportAction.ResolveConflicts },
+            "[Report without conflicts offers no Resolve Conflicts] ${report.actions}",
+        )
     }
 
     @Test
-    @DisplayName("Switch one root")
-    fun switchOneRoot() {
-        val (a, b) = roots("one", branches = listOf("BR_FIX"))
+    @DisplayName("Switch one root; Back to trunk")
+    fun switchOneRootAndBackToTrunk() {
+        val (a, b) = roots("one", branches = listOf("BR_FIX", "BR_RELEASE"))
 
         switcher().switch(SwitchTarget.Branch("BR_FIX"), listOf(a))
 
-        assertSticky(a, "BR_FIX")
-        assertSticky(b, "")
+        assertSticky(a, "BR_FIX", "Switch one root")
+        assertSticky(b, "", "Switch one root")
+
+        switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a))
+        assertSticky(a, "BR_RELEASE", "Back to trunk")
+        assertSticky(b, "", "Back to trunk")
+
+        val report = switcher().switch(SwitchTarget.Trunk, listOf(a, b))
+
+        println(report?.text())
+        assertSticky(a, "", "Back to trunk")
+        assertSticky(b, "", "Back to trunk")
+        assertEquals(listOf(a.fileName.toString()), report!!.switched, "[Back to trunk] switched roots")
+        assertEquals(listOf(b.fileName.toString() to "already on the trunk"), report.skipped, "[Back to trunk] skipped roots")
     }
 
     // Review focus: a root that lacks the branch keeps its files.
@@ -113,22 +128,6 @@ class BranchSwitchTest {
     }
 
     @Test
-    @DisplayName("Back to trunk")
-    fun backToTrunk() {
-        val (a, b) = roots("trunk", branches = listOf("BR_RELEASE"))
-        session.updateWith(project.get(), a, UpdateOptions(branch = "BR_RELEASE"))
-        refreshed(project.get())
-
-        val report = switcher().switch(SwitchTarget.Trunk, listOf(a, b))
-
-        println(report?.text())
-        assertSticky(a, "")
-        assertSticky(b, "")
-        assertEquals(listOf(a.fileName.toString()), report!!.switched)
-        assertEquals(listOf(b.fileName.toString() to "already on the trunk"), report.skipped)
-    }
-
-    @Test
     @DisplayName("Mixed root is switched")
     fun mixedRootIsSwitched() {
         val (a, _) = roots("mixed", branches = listOf("BR_RELEASE"))
@@ -145,17 +144,22 @@ class BranchSwitchTest {
     }
 
     @Test
-    @DisplayName("Failure in one root")
+    @DisplayName("Failure in one root; Failed switch reloads the whole root")
     fun failureInOneRoot() {
         val (a, b) = roots("failure", branches = listOf("BR_RELEASE"))
         unreachable(a)
+        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        val behind = BranchFixtures.BehindVfs(a)
+        prompts.onAsk = { behind.changeOnDisk() }
 
         val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
 
         println(report?.text())
-        assertSticky(b, "BR_RELEASE")
-        assertEquals(listOf(b.fileName.toString()), report!!.switched)
-        assertEquals(listOf(a.fileName.toString()), report.failed.map { it.first })
+        assertEquals(1, prompts.asked.size, "${prompts.asked}")
+        assertSticky(b, "BR_RELEASE", "Failure in one root")
+        assertEquals(listOf(b.fileName.toString()), report!!.switched, "[Failure in one root] switched roots")
+        assertEquals(listOf(a.fileName.toString()), report.failed.map { it.first }, "[Failure in one root] failed roots")
+        assertEquals(BranchFixtures.BehindVfs.NEW, behind.vfsTimestamp(), "[Failed switch reloads the whole root] VFS timestamp")
     }
 
     @Test
@@ -269,44 +273,30 @@ class BranchSwitchTest {
     }
 
     @Test
-    @DisplayName("Switch cancelled")
-    fun switchCancelled() {
-        val (a, b) = roots("cancel", branches = listOf("BR_RELEASE"))
-        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
-        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
-        prompts.confirmSwitch = SwitchChoice.CANCEL
-        val shelvesBefore = shelves()
-
-        val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
-
-        println(prompts.asked)
-        assertEquals(1, prompts.asked.size, "${prompts.asked}")
-        assertEquals(null, report)
-        assertEquals(shelvesBefore, shelves(), "no shelf is created")
-        assertSticky(a, "")
-        assertSticky(b, "")
-        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
-        assertEquals("two, alice's edit\n", TestData.text(a.resolve(TWO), Charsets.UTF_8))
-    }
-
-    @Test
-    @DisplayName("Switch asks while the change list is still updating")
+    @DisplayName("Switch asks while the change list is still updating; Switch cancelled")
     fun switchAsksWhileTheChangeListIsStillUpdating() {
         val (a, b) = roots("lag", branches = listOf("BR_RELEASE"))
         prompts.confirmSwitch = SwitchChoice.CANCEL
+        val shelvesBefore = shelves()
 
         val report = stillUpdating(project.get()) {
             TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+            TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
             switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
         }
 
         println(prompts.asked)
         assertEquals(1, prompts.asked.size, "${prompts.asked}")
-        assertTrue(prompts.asked.single().endsWith(STILL_UPDATING), prompts.asked.single())
-        assertEquals(null, report)
-        assertSticky(a, "")
-        assertSticky(b, "")
-        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+        assertTrue(
+            prompts.asked.single().endsWith(STILL_UPDATING),
+            "[Switch asks while the change list is still updating] ${prompts.asked.single()}",
+        )
+        assertEquals(null, report, "[Switch cancelled] report")
+        assertEquals(shelvesBefore, shelves(), "[Switch cancelled] no shelf is created")
+        assertSticky(a, "", "Switch cancelled")
+        assertSticky(b, "", "Switch cancelled")
+        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8), "[Switch cancelled] $ONE")
+        assertEquals("two, alice's edit\n", TestData.text(a.resolve(TWO), Charsets.UTF_8), "[Switch cancelled] $TWO")
     }
 
     @Test
@@ -332,60 +322,52 @@ class BranchSwitchTest {
     }
 
     @Test
-    @DisplayName("Failed switch reloads the whole root")
-    fun failedSwitchReloadsTheWholeRoot() {
-        val (a, _) = roots("touchfail", branches = listOf("BR_RELEASE"))
-        unreachable(a)
-        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
-        val behind = BranchFixtures.BehindVfs(a)
-        prompts.onAsk = { behind.changeOnDisk() }
-
-        val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a))
-
-        println(report?.text())
-        assertEquals(listOf(a.fileName.toString()), report!!.failed.map { it.first })
-        assertEquals(BranchFixtures.BehindVfs.NEW, behind.vfsTimestamp())
-    }
-
-    @Test
-    @DisplayName("No warning without changes")
-    fun noWarningWithoutChanges() {
-        val (a, b) = roots("quiet", branches = listOf("BR_RELEASE"))
-
-        switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
-
-        assertEquals(emptyList<String>(), prompts.asked)
-        assertSticky(a, "BR_RELEASE")
-        assertSticky(b, "BR_RELEASE")
-    }
-
-    @Test
-    @DisplayName("Edits come back after a switch")
+    @DisplayName("Edits come back after a switch; Unsaved editor text is shelved")
     fun editsComeBackAfterASwitch() {
         val (a, b) = roots("shelve", branches = listOf("BR_RELEASE"), header = true)
         commitAsBob(a, "BR_RELEASE", HEADER, header("line 2 on the branch"))
         editLine(a.resolve(HEADER), 8, "line 8, alice's edit")
         TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
         val trunkRevision = session.revision(a.resolve(HEADER))
+        val file = BranchFixtures.virtualFile(a.resolve(HEADER))
+        runInEdtAndWait {
+            val document = FileDocumentManager.getInstance().getDocument(file)!!
+            WriteCommandAction.runWriteCommandAction(project.get()) {
+                document.replaceString(document.getLineStartOffset(6), document.getLineEndOffset(6), "line 7, alice's unsaved edit")
+            }
+        }
         prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
 
         val (report, notification) = notified { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
 
         val text = shown(notification)
         println(text)
-        assertSticky(a, "BR_RELEASE")
-        assertSticky(b, "BR_RELEASE")
+        assertSticky(a, "BR_RELEASE", "Edits come back after a switch")
+        assertSticky(b, "BR_RELEASE", "Edits come back after a switch")
         val branchRevision = session.revision(a.resolve(HEADER))
-        assertTrue(branchRevision != trunkRevision, "bob's branch revision $branchRevision")
+        assertTrue(branchRevision != trunkRevision, "[Edits come back after a switch] bob's branch revision $branchRevision")
         val lines = TestData.text(a.resolve(HEADER), Charsets.UTF_8).lines()
-        assertTrue(lines[0].startsWith("\$Header: ") && lines[0].contains(" $branchRevision "), "the header names the branch revision: ${lines[0]}")
-        assertEquals(header("line 2 on the branch", "line 8, alice's edit").lines().drop(1), lines.drop(1))
-        assertEquals("two, alice's edit\n", TestData.text(a.resolve(TWO), Charsets.UTF_8))
-        assertTrue(text.contains("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), text)
-        assertTrue("LibreCVS: before switch to BR_RELEASE" in shelves(), "${shelves()}")
-        assertEquals(emptyList<String>(), report!!.conflicts)
+        assertTrue(
+            lines[0].startsWith("\$Header: ") && lines[0].contains(" $branchRevision "),
+            "[Edits come back after a switch] the header names the branch revision: ${lines[0]}",
+        )
+        val expected = header("line 2 on the branch", "line 8, alice's edit").lines().drop(1).toMutableList()
+        expected[5] = "line 7, alice's unsaved edit"
+        assertEquals(expected, lines.drop(1), "[Edits come back after a switch; Unsaved editor text is shelved] $HEADER below line 1")
+        runInEdtAndWait {
+            assertFalse(FileDocumentManager.getInstance().isFileModified(file), "[Unsaved editor text is shelved] nothing is left unsaved")
+        }
+        assertEquals("two, alice's edit\n", TestData.text(a.resolve(TWO), Charsets.UTF_8), "[Edits come back after a switch] $TWO")
+        assertTrue(text.contains("Shelved as 'LibreCVS: before switch to BR_RELEASE': restored"), "[Edits come back after a switch] $text")
+        assertTrue("LibreCVS: before switch to BR_RELEASE" in shelves(), "[Edits come back after a switch] ${shelves()}")
+        assertEquals(emptyList<String>(), report!!.conflicts, "[Edits come back after a switch] conflicts")
         val lists = changeListsTaken(a)
-        for (file in listOf(HEADER, TWO)) assertTrue(lists.getChange(BranchFixtures.virtualFile(a.resolve(file))) != null, "CVS sees $file as modified")
+        for (name in listOf(HEADER, TWO)) {
+            assertTrue(
+                lists.getChange(BranchFixtures.virtualFile(a.resolve(name))) != null,
+                "[Edits come back after a switch] CVS sees $name as modified",
+            )
+        }
     }
 
     @Test
@@ -463,9 +445,10 @@ class BranchSwitchTest {
         }
     }
 
+    // Review focus 1: a file scheduled for removal is neither shelved nor reverted and stays scheduled.
     @Test
-    @DisplayName("Added file is carried over")
-    fun addedFileIsCarriedOver() {
+    @DisplayName("Added file is carried over; Removed file is carried over")
+    fun addedAndRemovedFilesAreCarriedOver() {
         val (a, b) = roots("shelve-added", branches = listOf("BR_RELEASE"))
         TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
         val added = a.resolve(ADDED)
@@ -473,24 +456,6 @@ class BranchSwitchTest {
         BranchFixtures.virtualFile(a).refresh(false, true)
         session.add(project.get(), added)
         assertEquals("0", session.revision(added), "scheduled for addition")
-        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
-
-        val report = recording(a).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
-
-        println("${report?.text()}\n$shelved")
-        assertEquals(mapOf("LibreCVS: before switch to BR_RELEASE" to listOf(ONE)), shelved)
-        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
-        assertEquals("added by alice\n", TestData.text(added, Charsets.UTF_8))
-        assertEquals("0", session.revision(added), "still scheduled for addition")
-        assertEquals("BR_RELEASE", session.stickyTag(a.resolve(ONE)))
-    }
-
-    // Review focus 1: a file scheduled for removal is neither shelved nor reverted and stays scheduled.
-    @Test
-    @DisplayName("Removed file is carried over")
-    fun removedFileIsCarriedOver() {
-        val (a, b) = roots("shelve-removed", branches = listOf("BR_RELEASE"))
-        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
         val removed = a.resolve(TWO)
         Files.delete(removed)
         // The IDE sees the deletion before the remove handler reads the directory.
@@ -502,11 +467,19 @@ class BranchSwitchTest {
         val report = recording(a).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
 
         println("${report?.text()}\n$shelved")
-        assertEquals(mapOf("LibreCVS: before switch to BR_RELEASE" to listOf(ONE)), shelved)
+        assertEquals(
+            mapOf("LibreCVS: before switch to BR_RELEASE" to listOf(ONE)), shelved,
+            "[Added file is carried over; Removed file is carried over] only the modified file is shelved",
+        )
         assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
-        assertFalse(Files.exists(removed), "the removed file stays deleted")
-        assertTrue(session.revision(removed).startsWith("-"), "still scheduled for removal: ${session.revision(removed)}")
         assertEquals("BR_RELEASE", session.stickyTag(a.resolve(ONE)))
+        assertEquals("added by alice\n", TestData.text(added, Charsets.UTF_8), "[Added file is carried over] content")
+        assertEquals("0", session.revision(added), "[Added file is carried over] still scheduled for addition")
+        assertFalse(Files.exists(removed), "[Removed file is carried over] the removed file stays deleted")
+        assertTrue(
+            session.revision(removed).startsWith("-"),
+            "[Removed file is carried over] still scheduled for removal: ${session.revision(removed)}",
+        )
     }
 
     @Test
@@ -538,14 +511,25 @@ class BranchSwitchTest {
         val (a, b) = roots("shelve-fails", branches = listOf("BR_RELEASE"))
         TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
         TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
+        // A shelf written before a later shelf fails does not stay behind: TWO is in a second change list, and the
+        // second shelf fails after the first was written.
+        val lists = changeListsTaken(a)
+        lists.moveChangesTo(lists.addChangeList("Second", null), lists.getChange(BranchFixtures.virtualFile(a.resolve(TWO)))!!)
+        val manager = ShelveChangesManager.getInstance(project.get())
+        val activeBefore = manager.shelvedChangeLists.map { it.description }
         val before = (session.workingFiles(a) + session.workingFiles(b)).associateWith { Files.getLastModifiedTime(it) to Files.readString(it) }
         prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
-        val failing = ShelvedSwitch(project.get()) { _, _ -> throw IOException("the shelf cannot be written") }
+        var calls = 0
+        val failingSecond = ShelvedSwitch(project.get()) { changes, name ->
+            if (++calls == 2) throw IOException("the shelf cannot be written")
+            manager.shelveChanges(changes, name, false)
+        }
 
-        val (report, notification) = notified { BranchSwitcher(project.get(), prompts, failing).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
+        val (report, notification) = notified { BranchSwitcher(project.get(), prompts, failingSecond).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
 
         val text = shown(notification)
-        println(text)
+        println("$text\nactive: ${manager.shelvedChangeLists.map { it.description }}")
+        assertEquals(2, calls, "the second shelf is the one that fails")
         assertEquals(before, (session.workingFiles(a) + session.workingFiles(b)).associateWith { Files.getLastModifiedTime(it) to Files.readString(it) })
         assertSticky(a, "")
         assertSticky(b, "")
@@ -553,62 +537,9 @@ class BranchSwitchTest {
         assertEquals(listOf(a.fileName.toString() to error, b.fileName.toString() to error), report!!.failed)
         assertEquals(emptyList<String>(), report.switched)
         assertTrue(text.contains(error), text)
-    }
-
-    // Code review: a shelf written before a later shelf fails does not stay behind.
-    @Test
-    @DisplayName("Partial shelving failure leaves no shelf")
-    fun partialShelvingFailureLeavesNoShelf() {
-        val (a, b) = roots("shelve-partial", branches = listOf("BR_RELEASE"))
-        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
-        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
-        val lists = changeListsTaken(a)
-        lists.moveChangesTo(lists.addChangeList("Second", null), lists.getChange(BranchFixtures.virtualFile(a.resolve(TWO)))!!)
-        val manager = ShelveChangesManager.getInstance(project.get())
-        val activeBefore = manager.shelvedChangeLists.map { it.description }
-        var calls = 0
-        val failingSecond = ShelvedSwitch(project.get()) { changes, name ->
-            if (++calls == 2) throw IOException("the shelf cannot be written")
-            manager.shelveChanges(changes, name, false)
-        }
-        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
-
-        val report = BranchSwitcher(project.get(), prompts, failingSecond).switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
-
-        println("${report?.text()}\nactive: ${manager.shelvedChangeLists.map { it.description }}")
-        assertEquals(2, calls)
-        assertSticky(a, "")
-        assertEquals("one, alice's edit\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
-        assertEquals("two, alice's edit\n", TestData.text(a.resolve(TWO), Charsets.UTF_8))
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         while (manager.shelvedChangeLists.map { it.description } != activeBefore && System.nanoTime() < deadline) Thread.sleep(100)
         assertEquals(activeBefore, manager.shelvedChangeLists.map { it.description }, "no shelf is left on the shelf")
-    }
-
-    // Code review: unsaved editor text goes to the shelf and does not overwrite the switched file afterwards.
-    @Test
-    @DisplayName("Unsaved editor text is shelved")
-    fun unsavedEditorTextIsShelved() {
-        val (a, b) = roots("shelve-unsaved", branches = listOf("BR_RELEASE"), header = true)
-        commitAsBob(a, "BR_RELEASE", HEADER, header("line 2 on the branch"))
-        editLine(a.resolve(HEADER), 8, "line 8, alice's edit")
-        val file = BranchFixtures.virtualFile(a.resolve(HEADER))
-        runInEdtAndWait {
-            val document = FileDocumentManager.getInstance().getDocument(file)!!
-            WriteCommandAction.runWriteCommandAction(project.get()) {
-                document.replaceString(document.getLineStartOffset(6), document.getLineEndOffset(6), "line 7, alice's unsaved edit")
-            }
-        }
-        prompts.confirmSwitch = SwitchChoice.SHELVE_AND_SWITCH
-
-        val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
-
-        println(report?.text())
-        assertSticky(a, "BR_RELEASE")
-        val expected = header("line 2 on the branch", "line 8, alice's edit").lines().drop(1).toMutableList()
-        expected[5] = "line 7, alice's unsaved edit"
-        assertEquals(expected, TestData.text(a.resolve(HEADER), Charsets.UTF_8).lines().drop(1))
-        runInEdtAndWait { assertFalse(FileDocumentManager.getInstance().isFileModified(file), "nothing is left unsaved") }
     }
 
     @Test
@@ -698,7 +629,7 @@ class BranchSwitchTest {
     }
 
     @Test
-    @DisplayName("Partial switch cancelled")
+    @DisplayName("Partial switch cancelled; Branch without counts covers the root")
     fun partialSwitchCancelled() {
         val (a, b) = partialRoots("partialcancel")
         val filesBefore = session.workingFiles(a)
@@ -707,24 +638,20 @@ class BranchSwitchTest {
         val report = switcher().switch(SwitchTarget.Branch("BR_SUB"), listOf(a, b))
 
         println(prompts.asked)
-        assertEquals(1, prompts.asked.size, "${prompts.asked}")
-        assertEquals(null, report)
-        assertEquals(filesBefore, session.workingFiles(a))
-        assertSticky(a, "")
-        assertSticky(b, "")
-    }
+        assertEquals(1, prompts.asked.size, "[Partial switch cancelled] ${prompts.asked}")
+        assertEquals(null, report, "[Partial switch cancelled] report")
+        assertEquals(filesBefore, session.workingFiles(a), "[Partial switch cancelled] files of ${a.fileName}")
+        assertSticky(a, "", "Partial switch cancelled")
+        assertSticky(b, "", "Partial switch cancelled")
 
-    @Test
-    @DisplayName("Branch without counts covers the root")
-    fun branchWithoutCountsCoversTheRoot() {
-        val (a, _) = partialRoots("nocounts")
         // A list without counts: remembered before the counts, or a branch made through New Branch….
+        prompts.asked.clear()
         BranchListService.getInstance(project.get()).set(a, listOf("BR_SUB"), System.currentTimeMillis())
 
         switcher().switch(SwitchTarget.Branch("BR_SUB"), listOf(a))
 
-        assertEquals(emptyList<String>(), prompts.asked)
-        assertSticky(a, "BR_SUB")
+        assertEquals(emptyList<String>(), prompts.asked, "[Branch without counts covers the root] questions asked")
+        assertSticky(a, "BR_SUB", "Branch without counts covers the root")
     }
 
     @Test
@@ -749,35 +676,10 @@ class BranchSwitchTest {
     }
 
     @Test
-    @DisplayName("Second operation refused")
+    @DisplayName("Second operation refused; Merge refused during an operation")
     fun secondOperationRefused() {
         val (a, b) = roots("refused", branches = listOf("BR_RELEASE"))
-        val operations = BranchOperations.getInstance(project.get())
-        assertTrue(operations.tryStart())
-        try {
-            for (start in listOf<() -> Unit>(
-                { switcher().start(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) },
-                { BranchCreator(project.get(), prompts).start(listOf(a, b)) },
-            )) {
-                val (_, notification) = notified(start)
-                val text = "${notification.title}\n${notification.content}"
-                println(text)
-                assertTrue(text.contains("CVS branch operation is already running"), text)
-            }
-            assertEquals(emptyList<String>(), prompts.asked)
-            assertSticky(a, "")
-            assertSticky(b, "")
-            assertTrue(operations.isRunning, "the running operation keeps the flag")
-        } finally {
-            operations.finish()
-        }
-    }
-
-    @Test
-    @DisplayName("Merge refused during an operation")
-    fun mergeRefusedDuringAnOperation() {
-        val (a, b) = roots("merge-refused", branches = listOf("BR_RELEASE"))
-        val bob = session.checkout("bob", a.fileName.toString(), session.newDirectory("merge-refused-bob"), tag = "BR_RELEASE")
+        val bob = session.checkout("bob", a.fileName.toString(), session.newDirectory("refused-bob"), tag = "BR_RELEASE")
         session.mapToCvs(project.get(), bob)
         TestData.edit(bob.resolve(ONE), "one on the branch\n".toByteArray())
         session.commit(project.get(), listOf(bob.resolve(ONE)), "bob changes one on the branch")
@@ -785,43 +687,30 @@ class BranchSwitchTest {
         val operations = BranchOperations.getInstance(project.get())
         assertTrue(operations.tryStart())
         try {
-            val (_, notification) = notified { BranchMerger(project.get(), prompts).start(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
-            val text = "${notification.title}\n${notification.content}"
-            println(text)
-            assertTrue(text.contains("CVS branch operation is already running"), text)
+            for ((scenario, start) in listOf<Pair<String, () -> Unit>>(
+                "Second operation refused" to { switcher().start(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) },
+                "Second operation refused" to { BranchCreator(project.get(), prompts).start(listOf(a, b)) },
+                "Merge refused during an operation" to {
+                    BranchMerger(project.get(), prompts).start(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
+                },
+            )) {
+                val (_, notification) = notified(start)
+                val text = "${notification.title}\n${notification.content}"
+                println(text)
+                assertTrue(text.contains("CVS branch operation is already running"), "[$scenario] $text")
+            }
             assertEquals(emptyList<String>(), prompts.asked)
-            assertEquals(null, session.tagOf("${a.fileName}/$ONE", "BR_RELEASE_MERGING_TRUNK"), "no snapshot tag")
-            assertEquals("one\n", TestData.text(a.resolve(ONE), Charsets.UTF_8))
+            assertSticky(a, "", "Second operation refused")
+            assertSticky(b, "", "Second operation refused")
+            assertEquals(
+                null, session.tagOf("${a.fileName}/$ONE", "BR_RELEASE_MERGING_TRUNK"),
+                "[Merge refused during an operation] no snapshot tag",
+            )
+            assertEquals("one\n", TestData.text(a.resolve(ONE), Charsets.UTF_8), "[Merge refused during an operation] $ONE")
             assertTrue(operations.isRunning, "the running operation keeps the flag")
         } finally {
             operations.finish()
         }
-    }
-
-    // Review focus: the operation flag is always released, also after a cancel.
-    @Test
-    @DisplayName("Operation flag is released")
-    fun operationFlagIsReleased() {
-        val (a, b) = roots("released", branches = listOf("BR_RELEASE"))
-        val operations = BranchOperations.getInstance(project.get())
-        TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
-        val runningWhenAsked = mutableListOf<Boolean>()
-        prompts.onAsk = { runningWhenAsked += operations.isRunning }
-
-        switcher().start(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
-        awaitIdle(operations)
-
-        assertEquals(listOf(true), runningWhenAsked, "the flag is held while the switch runs")
-        assertSticky(b, "BR_RELEASE")
-
-        // Cancelled at the question: the flag is released all the same.
-        prompts.onAsk = { throw ProcessCanceledException() }
-        runCatching { switcher().start(SwitchTarget.Trunk, listOf(a, b)) }
-        awaitIdle(operations)
-        assertFalse(operations.isRunning)
-        assertSticky(b, "BR_RELEASE")
-        assertTrue(operations.tryStart(), "a new operation can start")
-        operations.finish()
     }
 
     @Test
@@ -847,67 +736,64 @@ class BranchSwitchTest {
         assertTrue(report.failed.isEmpty(), "${report.failed}")
     }
 
-    // Review focus: a cancel OpenCVS notices only after the small module's command still reports the root as cancelled.
+    // Review focus: a cancel OpenCVS notices only after the small module's command still reports the root as cancelled;
+    // the interrupted root is reloaded from disk, and the re-run finishes it.
     @Test
-    @DisplayName("Switch cancelled during a root")
+    @DisplayName("Switch cancelled during a root; Switch run again after a cancel")
     fun switchCancelledDuringARoot() {
-        val (a, b) = cancelledDuringA("cancel-during")
+        val (a, b) = roots("cancel-during", branches = listOf("BR_RELEASE"))
+        // A file the switch rewrites with other content, so that a root not reloaded shows a stale size and time.
+        commitAsBob(a, "BR_RELEASE", ONE, "one on the branch, longer\n")
+        val (cancelled, _) = notified {
+            runCancellable(CancellingIndicator.onFileOf(a)) { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
+        }
 
-        println(cancelledReport.text())
-        assertSticky(b, "")
-        assertEquals(listOf(a.fileName.toString() to BranchSwitcher.PARTLY_SWITCHED), cancelledReport.cancelled)
-        assertEquals(listOf(b.fileName.toString() to "cancelled"), cancelledReport.skipped)
-        assertEquals(emptyList<String>(), cancelledReport.switched)
-        assertTrue(cancelledReport.failed.isEmpty(), "${cancelledReport.failed}")
+        println(cancelled!!.text())
+        assertSticky(b, "", "Switch cancelled during a root")
+        assertEquals(
+            listOf(a.fileName.toString() to BranchSwitcher.PARTLY_SWITCHED), cancelled.cancelled,
+            "[Switch cancelled during a root] cancelled roots",
+        )
+        assertEquals(listOf(b.fileName.toString() to "cancelled"), cancelled.skipped, "[Switch cancelled during a root] skipped roots")
+        assertEquals(emptyList<String>(), cancelled.switched, "[Switch cancelled during a root] switched roots")
+        assertTrue(cancelled.failed.isEmpty(), "[Switch cancelled during a root] failed roots: ${cancelled.failed}")
         // The interrupted root is reloaded: the IDE's view of each file matches the disk without another refresh.
         val fileSystem = LocalFileSystem.getInstance()
         for (file in session.workingFiles(a)) {
-            val cached = checkNotNull(fileSystem.findFileByNioFile(file)) { "$file unknown to the IDE" }
-            assertEquals(Files.getLastModifiedTime(file).toMillis() to Files.size(file), cached.timeStamp to cached.length, "$file")
+            val cached = checkNotNull(fileSystem.findFileByNioFile(file)) { "[Switch cancelled during a root] $file unknown to the IDE" }
+            assertEquals(
+                Files.getLastModifiedTime(file).toMillis() to Files.size(file), cached.timeStamp to cached.length,
+                "[Switch cancelled during a root] $file",
+            )
         }
-    }
-
-    // Review focus: the interrupted root is reloaded from disk, and the re-run finishes it.
-    @Test
-    @DisplayName("Switch run again after a cancel")
-    fun switchRunAgainAfterACancel() {
-        val (a, b) = cancelledDuringA("cancel-again")
 
         val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
 
         println(report?.text())
-        assertSticky(a, "BR_RELEASE")
-        assertSticky(b, "BR_RELEASE")
+        assertSticky(a, "BR_RELEASE", "Switch run again after a cancel")
+        assertSticky(b, "BR_RELEASE", "Switch run again after a cancel")
     }
 
-    private lateinit var cancelledReport: BranchReport
-
-    /** Roots `<prefix>-a` and `<prefix>-b` after a switch to `BR_RELEASE` cancelled on `<prefix>-a`'s first file. */
-    private fun cancelledDuringA(prefix: String): Pair<Path, Path> {
-        val (a, b) = roots(prefix, branches = listOf("BR_RELEASE"))
-        // A file the switch rewrites with other content, so that a root not reloaded shows a stale size and time.
-        commitAsBob(a, "BR_RELEASE", ONE, "one on the branch, longer\n")
-        val (report, _) = notified {
-            runCancellable(CancellingIndicator.onFileOf(a)) { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
-        }
-        cancelledReport = report!!
-        return a to b
-    }
-
-    // Review focus: the operation slot is released when the task ends cancelled.
+    // Review focus: the switch holds the operation flag while it asks, and the slot is released when the task ends
+    // cancelled.
     @Test
     @DisplayName("New operation after a cancel")
     fun newOperationAfterACancel() {
         val (a, b) = roots("cancel-slot", branches = listOf("BR_RELEASE"))
         val operations = BranchOperations.getInstance(project.get())
         TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
+        val runningWhenAsked = mutableListOf<Boolean>()
         // The question about the edit comes on the task's thread: the user cancels the task's progress there.
-        prompts.onAsk = { checkNotNull(ProgressManager.getInstance().progressIndicator).cancel() }
+        prompts.onAsk = {
+            runningWhenAsked += operations.isRunning
+            checkNotNull(ProgressManager.getInstance().progressIndicator).cancel()
+        }
         val first = BranchFixtures.notified(project.get()) {
             switcher().start(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
             awaitIdle(operations)
         }.second
         println(shown(first))
+        assertEquals(listOf(true), runningWhenAsked, "[New operation after a cancel] the switch holds the flag while it asks")
         assertSticky(b, "")
         prompts.onAsk = {}
 
@@ -1164,9 +1050,11 @@ class BranchSwitchTest {
 
     private fun <T> notified(action: () -> T): Pair<T, Notification> = BranchFixtures.notified(project.get(), action)
 
-    private fun assertSticky(root: Path, tag: String) {
+    /** Asserts that every working file of [root] carries [tag]; a failure names [scenario] when given. */
+    private fun assertSticky(root: Path, tag: String, scenario: String? = null) {
+        val prefix = scenario?.let { "[$it] " } ?: ""
         val files = session.workingFiles(root)
-        assertFalse(files.isEmpty())
-        for (file in files) assertEquals(tag, session.stickyTag(file), "sticky tag of $file")
+        assertFalse(files.isEmpty(), "${prefix}files of $root")
+        for (file in files) assertEquals(tag, session.stickyTag(file), "${prefix}sticky tag of $file")
     }
 }
