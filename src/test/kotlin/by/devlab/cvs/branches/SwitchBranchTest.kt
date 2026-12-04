@@ -35,45 +35,28 @@ class SwitchBranchTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
     @Test
-    @DisplayName("Switch to a branch")
+    @DisplayName("Switch to a branch; Switch keeps an uncommitted edit")
     fun switchToABranch() {
         val module = "switch-to"
         val a = trunkCopy(module)
         session.branch(module, "BR")
         commitOnBranch(module, "BR", ONE, "один на ветке\n")
+        TestData.edit(a.resolve(TWO), "два, правка alice, не закоммичена\n".toByteArray())
 
         session.updateWith(project.get(), a, UpdateOptions(branch = "BR"))
 
-        assertEquals("один на ветке\n", text(a, ONE))
-        assertEquals("два\n", text(a, TWO))
-        assertSticky(a, "BR")
+        assertEquals("один на ветке\n", text(a, ONE), "[Switch to a branch] $ONE")
+        assertEquals("два, правка alice, не закоммичена\n", text(a, TWO), "[Switch keeps an uncommitted edit] $TWO")
+        assertSticky(a, "BR", "Switch to a branch")
+
+        // Fixture guard (code review): a switch to a branch that does not exist must fail, not pass as a warning.
+        assertThrows(Exception::class.java) { session.updateWith(project.get(), a, UpdateOptions(branch = "NO_SUCH_BRANCH")) }
+        assertSticky(a, "BR", "updateWith fails on a missing branch")
     }
 
     // Review focus: the reset-sticky flag must survive into the update, for a file in a subdirectory too.
     @Test
-    @DisplayName("Switch back to the trunk")
-    fun switchBackToTheTrunk() {
-        val module = "switch-back"
-        val a = trunkCopy(module)
-        session.branch(module, "BR")
-        commitOnBranch(module, "BR", ONE, "один на ветке\n")
-        session.updateWith(project.get(), a, UpdateOptions(branch = "BR"))
-        assertSticky(a, "BR")
-        // The trunk moves on while A is on the branch.
-        val trunk = session.checkout("bob", module, session.newDirectory("$module-trunk"))
-        session.mapToCvs(project.get(), trunk)
-        TestData.edit(trunk.resolve(TWO), "два на стволе\n".toByteArray())
-        session.commit(project.get(), listOf(trunk.resolve(TWO)), "bob меняет два на стволе")
-
-        session.updateWith(project.get(), a, UpdateOptions(resetSticky = true))
-
-        assertEquals("один\n", text(a, ONE))
-        assertEquals("два на стволе\n", text(a, TWO))
-        assertSticky(a, "")
-    }
-
-    @Test
-    @DisplayName("Switch from one branch to another")
+    @DisplayName("Switch from one branch to another; Switch back to the trunk")
     fun switchFromOneBranchToAnother() {
         val module = "switch-across"
         val a = trunkCopy(module)
@@ -81,25 +64,25 @@ class SwitchBranchTest {
         session.branch(module, "BR_TWO")
         commitOnBranch(module, "BR_ONE", ONE, "один на первой ветке\n")
         commitOnBranch(module, "BR_TWO", ONE, "один на второй ветке\n")
+        // The trunk moves on after the branches.
+        val trunk = session.checkout("bob", module, session.newDirectory("$module-trunk"))
+        session.mapToCvs(project.get(), trunk)
+        TestData.edit(trunk.resolve(TWO), "два на стволе\n".toByteArray())
+        session.commit(project.get(), listOf(trunk.resolve(TWO)), "bob меняет два на стволе")
         session.updateWith(project.get(), a, UpdateOptions(branch = "BR_ONE"))
-        assertEquals("один на первой ветке\n", text(a, ONE))
+        assertEquals("один на первой ветке\n", text(a, ONE), "[Switch from one branch to another] $ONE on BR_ONE")
 
         session.updateWith(project.get(), a, UpdateOptions(branch = "BR_TWO"))
 
-        assertEquals("один на второй ветке\n", text(a, ONE))
-        assertEquals("два\n", text(a, TWO))
-        assertSticky(a, "BR_TWO")
-    }
+        assertEquals("один на второй ветке\n", text(a, ONE), "[Switch from one branch to another] $ONE")
+        assertEquals("два\n", text(a, TWO), "[Switch from one branch to another] $TWO")
+        assertSticky(a, "BR_TWO", "Switch from one branch to another")
 
-    // Fixture guard (code review): a switch to a branch that does not exist must fail, not pass as a warning.
-    @Test
-    @DisplayName("updateWith fails on a missing branch")
-    fun updateWithFailsOnAMissingBranch() {
-        val a = trunkCopy("switch-missing")
+        session.updateWith(project.get(), a, UpdateOptions(resetSticky = true))
 
-        assertThrows(Exception::class.java) { session.updateWith(project.get(), a, UpdateOptions(branch = "NO_SUCH_BRANCH")) }
-
-        assertSticky(a, "")
+        assertEquals("один\n", text(a, ONE), "[Switch back to the trunk] $ONE")
+        assertEquals("два на стволе\n", text(a, TWO), "[Switch back to the trunk] $TWO")
+        assertSticky(a, "", "Switch back to the trunk")
     }
 
     // Review focus: a directory that exists only on the branch goes away on the trunk and comes back.
@@ -130,22 +113,6 @@ class SwitchBranchTest {
         assertSticky(a, "BR")
     }
 
-    @Test
-    @DisplayName("Switch keeps an uncommitted edit")
-    fun switchKeepsAnUncommittedEdit() {
-        val module = "switch-edit"
-        val a = trunkCopy(module)
-        session.branch(module, "BR")
-        commitOnBranch(module, "BR", ONE, "один на ветке\n")
-        TestData.edit(a.resolve(TWO), "два, правка alice, не закоммичена\n".toByteArray())
-
-        session.updateWith(project.get(), a, UpdateOptions(branch = "BR"))
-
-        assertEquals("два, правка alice, не закоммичена\n", text(a, TWO))
-        assertEquals("один на ветке\n", text(a, ONE))
-        assertSticky(a, "BR")
-    }
-
     /** Imports the module (a file at the top, one in a Cyrillic subdirectory) and checks it out as alice. */
     private fun trunkCopy(module: String): Path {
         session.useEncoding(Charsets.UTF_8)
@@ -168,9 +135,11 @@ class SwitchBranchTest {
 
     private fun text(root: Path, file: String): String = TestData.text(root.resolve(file), Charsets.UTF_8)
 
-    private fun assertSticky(root: Path, tag: String) {
+    /** Asserts that every working file of [root] carries [tag]; a failure names [scenario] when given. */
+    private fun assertSticky(root: Path, tag: String, scenario: String? = null) {
+        val prefix = scenario?.let { "[$it] " } ?: ""
         val files = session.workingFiles(root)
-        assertFalse(files.isEmpty())
-        for (file in files) assertEquals(tag, session.stickyTag(file), "sticky tag of $file")
+        assertFalse(files.isEmpty(), "${prefix}files of $root")
+        for (file in files) assertEquals(tag, session.stickyTag(file), "${prefix}sticky tag of $file")
     }
 }

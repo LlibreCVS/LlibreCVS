@@ -40,7 +40,7 @@ class MergeBranchTest {
 
     // Review focus: the merge settings must not leak into the next plain update.
     @Test
-    @DisplayName("Merge a branch into the trunk")
+    @DisplayName("Merge a branch into the trunk; Repeated merge brings only new changes")
     fun mergeABranchIntoTheTrunk() {
         val module = "merge-into-trunk"
         val a = trunkCopy(module)
@@ -53,29 +53,51 @@ class MergeBranchTest {
 
         session.updateWith(project.get(), a, UpdateOptions(merge1 = "BR"))
 
-        assertEquals("один\nстрока с ветки\n", text(a, ONE))
-        assertEquals("новый файл ветки\n", text(a, ADDED))
-        assertEquals("два\n", text(a, TWO))
-        assertEquals("", session.stickyTag(a.resolve(ONE)))
+        val merge = "Merge a branch into the trunk"
+        assertEquals(
+            CvsConfiguration.DO_NOT_MERGE, CvsConfiguration.getInstance(project.get()).MERGING_MODE,
+            "[$merge] merge settings reset after the merge",
+        )
+        assertEquals("один\nстрока с ветки\n", text(a, ONE), "[$merge] $ONE")
+        assertEquals("новый файл ветки\n", text(a, ADDED), "[$merge] $ADDED")
+        assertEquals("два\n", text(a, TWO), "[$merge] $TWO")
+        assertEquals("", session.stickyTag(a.resolve(ONE)), "[$merge] sticky tag")
         // Nothing reaches the trunk on the server before a commit.
         val before = session.checkout("bob", module, session.newDirectory("$module-before"))
-        assertEquals("один\n", text(before, ONE))
-        assertFalse(Files.exists(before.resolve(ADDED)), "the branch file on the server's trunk")
+        assertEquals("один\n", text(before, ONE), "[$merge] $ONE on the server's trunk before the commit")
+        assertFalse(Files.exists(before.resolve(ADDED)), "[$merge] the branch file on the server's trunk")
 
         session.commit(project.get(), listOf(a.resolve(ONE), a.resolve(ADDED)), "alice сливает ветку BR")
         val after = session.checkout("bob", module, session.newDirectory("$module-after"))
-        assertEquals("один\nстрока с ветки\n", text(after, ONE))
-        assertEquals("новый файл ветки\n", text(after, ADDED))
+        assertEquals("один\nстрока с ветки\n", text(after, ONE), "[$merge] $ONE on the server's trunk after the commit")
+        assertEquals("новый файл ветки\n", text(after, ADDED), "[$merge] $ADDED on the server's trunk after the commit")
 
-        // The trunk drops the branch line again: a merge setting left behind would bring it back.
+        // The merge point (design decision 7), then a later change on the branch.
+        session.tag(module, "BR_MERGED_1", "BR")
+        TestData.edit(b.resolve(ONE), "один\nстрока с ветки\nвторая строка ветки\n".toByteArray())
+        session.commit(project.get(), listOf(b.resolve(ONE)), "bob: вторая правка")
+
+        val updated = session.updateWith(project.get(), a, UpdateOptions(merge1 = "BR_MERGED_1", merge2 = "BR"))
+
+        val repeated = "Repeated merge brings only new changes"
+        assertEquals("один\nстрока с ветки\nвторая строка ветки\n", text(a, ONE), "[$repeated] $ONE")
+        val conflicts = checkNotNull(updated.getGroupById(FileGroup.MERGED_WITH_CONFLICT_ID)).files
+        assertTrue(conflicts.isEmpty(), "[$repeated] conflict group: $conflicts")
+        assertEquals("", session.stickyTag(a.resolve(ONE)), "[$repeated] sticky tag")
+        session.commit(project.get(), listOf(a.resolve(ONE)), "alice сливает BR ещё раз")
+
+        // The trunk drops the branch lines again: a merge setting left behind would bring them back.
         TestData.edit(a.resolve(ONE), "один\n".toByteArray())
-        session.commit(project.get(), listOf(a.resolve(ONE)), "alice убирает строку ветки")
+        session.commit(project.get(), listOf(a.resolve(ONE)), "alice убирает строки ветки")
 
         val plain = session.updateWith(project.get(), a)
 
-        assertEquals(emptyList<String>(), files(plain), "a plain update after the merge commit")
-        assertEquals("один\n", text(a, ONE))
-        assertEquals(CvsConfiguration.DO_NOT_MERGE, CvsConfiguration.getInstance(project.get()).MERGING_MODE)
+        assertEquals(emptyList<String>(), files(plain), "[$merge] a plain update after the merge commits")
+        assertEquals("один\n", text(a, ONE), "[$merge] $ONE after the plain update")
+        assertEquals(
+            CvsConfiguration.DO_NOT_MERGE, CvsConfiguration.getInstance(project.get()).MERGING_MODE,
+            "[$merge] merge settings reset after the repeated merge",
+        )
     }
 
     @Test
@@ -99,30 +121,6 @@ class MergeBranchTest {
         assertTrue("один на ветке" in lines, "$lines")
         val conflicts = checkNotNull(updated.getGroupById(FileGroup.MERGED_WITH_CONFLICT_ID)).files
         assertTrue(conflicts.any { Path.of(it).fileName.toString() == ONE }, "conflict group: $conflicts")
-    }
-
-    @Test
-    @DisplayName("Repeated merge brings only new changes")
-    fun repeatedMergeBringsOnlyNewChanges() {
-        val module = "merge-repeated"
-        val a = trunkCopy(module)
-        session.branch(module, "BR")
-        val b = branchCopy(module, "BR")
-        TestData.edit(b.resolve(ONE), "один\nпервая правка ветки\n".toByteArray())
-        session.commit(project.get(), listOf(b.resolve(ONE)), "bob: первая правка")
-        session.updateWith(project.get(), a, UpdateOptions(merge1 = "BR"))
-        session.commit(project.get(), listOf(a.resolve(ONE)), "alice сливает BR")
-        // The merge point (design decision 7).
-        session.tag(module, "BR_MERGED_1", "BR")
-        TestData.edit(b.resolve(ONE), "один\nпервая правка ветки\nвторая правка ветки\n".toByteArray())
-        session.commit(project.get(), listOf(b.resolve(ONE)), "bob: вторая правка")
-
-        val updated = session.updateWith(project.get(), a, UpdateOptions(merge1 = "BR_MERGED_1", merge2 = "BR"))
-
-        assertEquals("один\nпервая правка ветки\nвторая правка ветки\n", text(a, ONE))
-        val conflicts = checkNotNull(updated.getGroupById(FileGroup.MERGED_WITH_CONFLICT_ID)).files
-        assertTrue(conflicts.isEmpty(), "conflict group: $conflicts")
-        assertEquals("", session.stickyTag(a.resolve(ONE)))
     }
 
     @Test

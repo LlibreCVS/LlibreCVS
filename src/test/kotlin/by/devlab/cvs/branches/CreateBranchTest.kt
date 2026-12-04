@@ -29,7 +29,7 @@ class CreateBranchTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
     @Test
-    @DisplayName("Branch starts at the working copy revisions")
+    @DisplayName("Branch starts at the working copy revisions; Create branch without switching")
     fun branchStartsAtTheWorkingCopyRevisions() {
         val module = "branch-root"
         val a = workingCopy(module)
@@ -50,10 +50,11 @@ class CreateBranchTest {
         for (file in files) {
             val path = "$module/${file.relativeTo(a).toString().replace('\\', '/')}"
             val branch = session.tagOf(path, "BR_ROOT")
-            assertNotNull(branch, "BR_ROOT on $path")
-            assertEquals(session.revision(file), branchRoot(branch!!), "root of BR_ROOT ($branch) on $path")
+            assertNotNull(branch, "[Branch starts at the working copy revisions] BR_ROOT on $path")
+            assertEquals(session.revision(file), branchRoot(branch!!), "[Branch starts at the working copy revisions] root of BR_ROOT ($branch) on $path")
+            assertEquals("", session.stickyTag(file), "[Create branch without switching] sticky tag of $file")
         }
-        assertEquals("1.2", session.revision(a.resolve("один.txt")))
+        assertEquals("1.2", session.revision(a.resolve("один.txt")), "[Branch starts at the working copy revisions] A is not updated")
     }
 
     @Test
@@ -66,21 +67,6 @@ class CreateBranchTest {
         val files = session.workingFiles(a)
         assertEquals(2, files.size, "$files")
         for (file in files) assertEquals("BR_SWITCH", session.stickyTag(file), "$file")
-    }
-
-    @Test
-    @DisplayName("Create branch without switching")
-    fun createBranchWithoutSwitching() {
-        val module = "branch-stay"
-        val a = workingCopy(module)
-
-        session.createBranch(project.get(), a, "BR_STAY", switch = false)
-
-        val files = session.workingFiles(a)
-        assertEquals(2, files.size, "$files")
-        for (file in files) assertEquals("", session.stickyTag(file), "$file")
-        // The branch exists all the same.
-        assertNotNull(session.tagOf("$module/один.txt", "BR_STAY"))
     }
 
     /** A branch number `<root>.0.<n>` without its last two parts (design decision 15). */
