@@ -289,6 +289,8 @@ tasks.register("userGuide") {
 
 tasks.test {
     useJUnitPlatform()
+    // Two test JVMs in parallel; ForkSandbox (test sources) gives each its own IDE system and log directory.
+    maxParallelForks = 2
     // PackagingTest compares the repository file with the loaded plugin.
     val repositoryFile = layout.buildDirectory.file("distributions/updatePlugins.xml")
     dependsOn(updatePluginsXml)
