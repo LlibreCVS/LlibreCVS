@@ -1,5 +1,6 @@
 package by.devlab.cvs.tagging
 
+import by.devlab.cvs.history.RepositoryTags
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import com.intellij.cvsSupport2.connections.CvsEnvironment
 import com.intellij.cvsSupport2.connections.CvsRootProvider
@@ -83,7 +84,13 @@ class ChangesetTagger(private val project: Project?) {
         val tagging = run(RtagOperation(changeset.environment, alive, tag, move))
         val unchanged = tagging.messages.filter { unchangedFile(it) != null }
         val notMoved = unchanged.mapNotNull { unchangedFile(it) }.distinct()
-        return TagResult(tag, alive.size - notMoved.size, notMoved, unchanged, tagging.failure(unchanged), keptRemoved)
+        val failure = tagging.failure(unchanged)
+        if (failure == null && project != null) {
+            // The Repository view shows the tag at once, where the server put it (repository-tags design decision 14).
+            val tagged = alive.filterNot { it in notMoved }.mapNotNull { path -> heads.heads[path]?.let { path to it } }.toMap()
+            RepositoryTags.getInstance(project).tagged(changeset.environment.cvsRootAsString, tag, tagged, move)
+        }
+        return TagResult(tag, alive.size - notMoved.size, notMoved, unchanged, failure, keptRemoved)
     }
 
     /** What one CVS operation produced: every server message, its error messages, and its failure, if any. */
@@ -176,6 +183,9 @@ class ChangesetTagger(private val project: Project?) {
         /** The [paths] whose latest revision is a removal. */
         val removed = mutableSetOf<String>()
 
+        /** The latest revision of each of the [paths]. */
+        val heads = mutableMapOf<String, String>()
+
         override fun command(): Command = HeadStateCommand(paths)
 
         override fun getOperationName(): String = "rlog"
@@ -183,8 +193,10 @@ class ChangesetTagger(private val project: Project?) {
         override fun fileInfoGenerated(info: Any?) {
             super.fileInfoGenerated(info)
             if (info !is LogInformation) return
-            if (info.revisionList.firstOrNull()?.state != CvsChangeList.DEAD_STATE) return
-            changesetPath(myEnvironment.repository, info.rcsFileName, paths)?.let { removed += it }
+            val head = info.revisionList.firstOrNull() ?: return
+            val path = changesetPath(myEnvironment.repository, info.rcsFileName, paths) ?: return
+            heads[path] = head.number
+            if (head.state == CvsChangeList.DEAD_STATE) removed += path
         }
     }
 
