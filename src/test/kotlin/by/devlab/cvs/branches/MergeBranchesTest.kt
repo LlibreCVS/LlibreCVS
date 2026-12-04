@@ -385,7 +385,8 @@ class MergeBranchesTest {
             runCancellable(CancellingIndicator.onFileOf(a)) { merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a, b)) }
         }
 
-        println(cancelled!!.text())
+        checkNotNull(cancelled) { "[Merge cancelled during a root] no report" }
+        println(cancelled.text())
         val merge = checkNotNull(MergeService.getInstance(project.get()).unfinished(a)) {
             "[Merge cancelled during a root] no unfinished merge recorded"
         }

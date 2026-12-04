@@ -349,6 +349,7 @@ class DeleteBranchTest {
             assertNotNull(revision, "[$prefix] $name before")
             assertEquals(revision, tag(a, ONE, name), "[$prefix] $name")
         }
+        for ((name, revision) in before) assertEquals(revision, tag(a, ONE, name), "[$prefix] $name")
         assertEquals(listOf("BR_FIX", "BR_RELEASE"), lists().list(a)!!.branches, "[$prefix] list")
 
         deleter().delete("BR_FIX", listOf(a))

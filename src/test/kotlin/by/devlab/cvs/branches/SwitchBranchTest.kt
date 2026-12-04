@@ -50,8 +50,9 @@ class SwitchBranchTest {
         assertSticky(a, "BR", "Switch to a branch")
 
         // Fixture guard (code review): a switch to a branch that does not exist must fail, not pass as a warning.
-        assertThrows(Exception::class.java) { session.updateWith(project.get(), a, UpdateOptions(branch = "NO_SUCH_BRANCH")) }
-        assertSticky(a, "BR", "updateWith fails on a missing branch")
+        assertThrows(Exception::class.java, { session.updateWith(project.get(), a, UpdateOptions(branch = "NO_SUCH_BRANCH")) },
+            "[fixture guard] updateWith to a missing branch")
+        assertSticky(a, "BR", "fixture guard")
     }
 
     // Review focus: the reset-sticky flag must survive into the update, for a file in a subdirectory too.

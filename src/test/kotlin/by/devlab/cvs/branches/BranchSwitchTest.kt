@@ -155,7 +155,7 @@ class BranchSwitchTest {
         val report = switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b))
 
         println(report?.text())
-        assertEquals(1, prompts.asked.size, "${prompts.asked}")
+        assertEquals(1, prompts.asked.size, "[Failed switch reloads the whole root] questions asked: ${prompts.asked}")
         assertSticky(b, "BR_RELEASE", "Failure in one root")
         assertEquals(listOf(b.fileName.toString()), report!!.switched, "[Failure in one root] switched roots")
         assertEquals(listOf(a.fileName.toString()), report.failed.map { it.first }, "[Failure in one root] failed roots")
@@ -512,7 +512,8 @@ class BranchSwitchTest {
         TestData.edit(a.resolve(ONE), "one, alice's edit\n".toByteArray())
         TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
         // A shelf written before a later shelf fails does not stay behind: TWO is in a second change list, and the
-        // second shelf fails after the first was written.
+        // second shelf fails after the first was written (a failure of the first shelf takes the same path, with
+        // nothing to clean up).
         val lists = changeListsTaken(a)
         lists.moveChangesTo(lists.addChangeList("Second", null), lists.getChange(BranchFixtures.virtualFile(a.resolve(TWO)))!!)
         val manager = ShelveChangesManager.getInstance(project.get())
@@ -748,7 +749,8 @@ class BranchSwitchTest {
             runCancellable(CancellingIndicator.onFileOf(a)) { switcher().switch(SwitchTarget.Branch("BR_RELEASE"), listOf(a, b)) }
         }
 
-        println(cancelled!!.text())
+        checkNotNull(cancelled) { "[Switch cancelled during a root] no report" }
+        println(cancelled.text())
         assertSticky(b, "", "Switch cancelled during a root")
         assertEquals(
             listOf(a.fileName.toString() to BranchSwitcher.PARTLY_SWITCHED), cancelled.cancelled,
