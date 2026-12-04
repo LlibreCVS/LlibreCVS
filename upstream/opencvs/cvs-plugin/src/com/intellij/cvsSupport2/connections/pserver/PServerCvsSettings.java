@@ -21,7 +21,10 @@ import com.intellij.cvsSupport2.connections.CvsConnectionSettings;
 import com.intellij.cvsSupport2.connections.CvsConnectionUtil;
 import com.intellij.cvsSupport2.connections.login.CvsLoginWorker;
 import com.intellij.cvsSupport2.errorHandling.ErrorRegistry;
+import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
+import org.netbeans.lib.cvsclient.ICvsCommandStopper;
 import org.netbeans.lib.cvsclient.command.CommandException;
 import org.netbeans.lib.cvsclient.connection.IConnection;
 
@@ -40,7 +43,17 @@ public class PServerCvsSettings extends CvsConnectionSettings {
       PASSWORD = PServerLoginProvider.getInstance().getScrambledPasswordForCvsRoot(getCvsRootAsString());
     }
 
-    return CvsConnectionUtil.createPServerConnection(this, cvsRootConfiguration.PROXY_SETTINGS, getTimeoutMillis());
+    // LibreCVS upstream-patch: a cancel of the operation (its progress, or the coroutine it runs in) ends the login.
+    return CvsConnectionUtil.createPServerConnection(this, cvsRootConfiguration.PROXY_SETTINGS, getTimeoutMillis(),
+                                                     () -> checkLoginCanceled(errorRegistry));
+  }
+
+  /** LibreCVS upstream-patch: throws {@link ProcessCanceledException} when the login's operation was cancelled. */
+  private static void checkLoginCanceled(ErrorRegistry errorRegistry) {
+    if (errorRegistry instanceof ICvsCommandStopper && ((ICvsCommandStopper)errorRegistry).isAborted()) {
+      throw new ProcessCanceledException();
+    }
+    ProgressManager.checkCanceled();
   }
 
   public static int getTimeoutMillis() {

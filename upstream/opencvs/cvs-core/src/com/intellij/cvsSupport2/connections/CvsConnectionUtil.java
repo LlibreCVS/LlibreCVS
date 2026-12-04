@@ -75,6 +75,12 @@ public class CvsConnectionUtil {
   }
 
   public static IConnection createPServerConnection(CvsRootData root, ProxySettings proxySettings, final int timeout) {
+    return createPServerConnection(root, proxySettings, timeout, null);
+  }
+
+  /** LibreCVS upstream-patch: {@code cancelCheck} (null = none) cancels a login that awaits the server's answer. */
+  public static IConnection createPServerConnection(CvsRootData root, ProxySettings proxySettings, final int timeout,
+                                                    final Runnable cancelCheck) {
     ConnectionSettings connectionSettings = new ConnectionSettingsImpl(root.HOST,
                                                                        root.PORT,
                                                                        proxySettings.USE_PROXY,
@@ -84,7 +90,7 @@ public class CvsConnectionUtil {
                                                                        proxySettings.TYPE,
                                                                        proxySettings.getLogin(),
                                                                        proxySettings.getPassword());
-    return new PServerConnection(connectionSettings, root.USER, root.PASSWORD, adjustRepository(root));
+    return new PServerConnection(connectionSettings, root.USER, root.PASSWORD, adjustRepository(root), cancelCheck);
   }
 
   private static String getUserName(CvsRootData settings) {

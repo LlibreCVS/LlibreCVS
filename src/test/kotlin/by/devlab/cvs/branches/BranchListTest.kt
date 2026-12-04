@@ -178,6 +178,30 @@ class BranchListTest {
         assertNull(service.error(root))
     }
 
+    // Capability cvs-connections, requirement "A cancelled pserver login ends at once".
+    @Test
+    @DisplayName("Project close ends a branch list load during the login")
+    fun loadStopsWhenTheProjectClosesDuringTheLogin() {
+        val root = checkout("login-stops")
+        val service = BranchListService.getInstance(project.get())
+        ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { server ->
+            BranchFixtures.unreachable(root, server.localPort)
+            service.load(listOf(root))
+            server.soTimeout = 30_000
+            server.accept().use { socket ->
+                // The login request is read and never answered: the load waits for the login answer.
+                val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                while (input.readLine()?.startsWith("END AUTH REQUEST") == false) Unit
+                // What closing the project does to the service.
+                service.dispose()
+                assertTimeoutPreemptively(Duration.ofSeconds(5)) { service.awaitLoad() }
+            }
+        }
+
+        assertFalse(service.isLoading(root))
+        assertNull(service.error(root))
+    }
+
     /** [module] imported with two files and checked out as `alice`, mapped to CVS in the test project. */
     private fun checkout(module: String): Path {
         val seed = session.newDirectory("$module-seed")

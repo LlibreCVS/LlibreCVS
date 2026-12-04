@@ -41,6 +41,9 @@ public final class PServerConnection
   private final String encodedPassword;
   private final String repository;
   private final ConnectionSettings connectionSettings;
+  // LibreCVS upstream-patch: a cancel check run while the login answer is awaited; it throws to cancel the login.
+  private final Runnable cancelCheck;
+  private static final int LOGIN_ANSWER_SLICE_MILLIS = 200;
 
   private Socket socket;
   private InputStream socketInputStream;
@@ -54,6 +57,18 @@ public final class PServerConnection
                            String userName,
                            String encodedPassword,
                            String repository) {
+    this(connectionSettings, userName, encodedPassword, repository, null);
+  }
+
+  /**
+   * LibreCVS upstream-patch: {@code cancelCheck} (null = none) runs about every 200 ms while the login answer is awaited
+   * and cancels the login by throwing; the overall wait stays the connection timeout.
+   */
+  public PServerConnection(ConnectionSettings connectionSettings,
+                           String userName,
+                           String encodedPassword,
+                           String repository,
+                           Runnable cancelCheck) {
     BugLog.getInstance().assertNotNull(userName);
     BugLog.getInstance().assertNotNull(repository);
     BugLog.getInstance().assertTrue(connectionSettings.getConnectionTimeout() >= 0, "Timeout must be >= 0");
@@ -62,6 +77,7 @@ public final class PServerConnection
     this.encodedPassword = (encodedPassword != null) ? encodedPassword : "";
     this.repository = repository;
     this.connectionSettings = connectionSettings;
+    this.cancelCheck = cancelCheck;
   }
 
   // Implemented ============================================================)
@@ -169,7 +185,7 @@ public final class PServerConnection
       writeLn(loggingOutputStream, postamble, "US-ASCII");
       loggingOutputStream.flush();
 
-      String response = new StreamUtilities(null).readLine(loggingInputStream);
+      String response = readLoginAnswer(loggingInputStream);
       if (response.equals(SUCCESS_MESSAGE)) {
         error = false;
         return;
@@ -212,6 +228,49 @@ public final class PServerConnection
         close();
       }
     }
+  }
+
+  /**
+   * LibreCVS upstream-patch: reads the login answer line. With a cancel check it waits in slices of
+   * {@link #LOGIN_ANSWER_SLICE_MILLIS} and runs the check between them, keeping the bytes already read; the overall
+   * wait stays the connection timeout, and the socket's own timeout is restored afterwards.
+   */
+  private String readLoginAnswer(InputStream input) throws IOException {
+    if (cancelCheck == null) {
+      return new StreamUtilities(null).readLine(input);
+    }
+    final int timeout = connectionSettings.getConnectionTimeout();
+    final long deadline = timeout > 0 ? System.nanoTime() + timeout * 1_000_000L : Long.MAX_VALUE;
+    final Socket socket = this.socket;
+    final int originalTimeout = socket.getSoTimeout();
+    final ByteArrayOutputStream line = new ByteArrayOutputStream();
+    try {
+      while (true) {
+        cancelCheck.run();
+        final long left = deadline == Long.MAX_VALUE ? LOGIN_ANSWER_SLICE_MILLIS : (deadline - System.nanoTime()) / 1_000_000L;
+        if (left <= 0) {
+          throw new SocketTimeoutException("No login answer within " + timeout + " ms");
+        }
+        socket.setSoTimeout((int)Math.min(LOGIN_ANSWER_SLICE_MILLIS, left));
+        final int value;
+        try {
+          value = input.read();
+        }
+        catch (SocketTimeoutException slice) {
+          continue;
+        }
+        if (value == '\n' || value == -1) {
+          break;
+        }
+        line.write(value);
+      }
+    }
+    finally {
+      if (!socket.isClosed()) {
+        socket.setSoTimeout(originalTimeout);
+      }
+    }
+    return line.toString(StandardCharsets.UTF_8);
   }
 
   private static void writeLn(final OutputStream outputStream, final String line, @NonNls final String encoding) throws IOException {
