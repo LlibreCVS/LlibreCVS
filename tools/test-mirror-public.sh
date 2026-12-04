@@ -121,6 +121,55 @@ case_merge_commit_not_replayed() {
     eq "$(git -C "$W/public" rev-list --merges --count main)" 0 "merge commits"
 }
 
+case_conflicting_branch_folded() {
+    setup fold
+    git -C "$W/private" checkout -q -b b1
+    pcommit "feat: b1 edits A" "src/A.kt=line b1"
+    git -C "$W/private" checkout -q main
+    git -C "$W/private" checkout -q -b b2
+    pcommit "feat: b2 adds C" "src/C.kt=line C"
+    pcommit "feat: b2 edits A" "src/A.kt=line b2"
+    git -C "$W/private" checkout -q main
+    git -C "$W/private" merge -q --no-ff -m "Merge branch 'b1'" b1
+    git -C "$W/private" merge -q --no-ff -m "Merge branch 'b2'" b2 > /dev/null 2>&1 || true
+    pcommit "Merge branch 'b2'" "src/A.kt=line merged"
+    eq "$(git -C "$W/private" rev-list --count --merges main)" 2 "private merges"
+    local before; before=$(pubhead)
+    local out; out=$(mirror --dry-run)
+    echo "$out"
+    echo "$out" | grep -q "^fold .*Merge branch 'b2'" || fail "no fold line"
+    eq "$(pubhead)" "$before" "dry run"
+    mirror
+    eq "$(git -C "$W/public" log --reverse --format=%s "$before"..main | tr '\n' '|')" \
+        "feat: b1 edits A|Merge branch 'b2'|" subjects
+    local body; body=$(git -C "$W/public" log -1 --format=%B main)
+    echo "$body" | grep -q "feat: b2 adds C" || fail "folded subject C missing"
+    echo "$body" | grep -q "feat: b2 edits A" || fail "folded subject A missing"
+    eq "$(git -C "$W/public" log -1 --format='%an <%ae>|%cn <%ce>' main)" "$LIBRE|$LIBRE" "fold author"
+    eq "$(git -C "$W/public" log -1 --format=%ad --date=raw main)" \
+        "$(git -C "$W/private" log -1 --format=%ad --date=raw main)" "fold date"
+    eq "$(cat "$W/public/src/A.kt")" "line merged" "A.kt"
+    eq "$(cat "$W/public/src/C.kt")" "line C" "C.kt"
+    eq "$(syncpoint)" "$(git -C "$W/private" rev-parse main)" "sync point"
+}
+
+case_merge_resolution_carried() {
+    setup resolution
+    git -C "$W/private" checkout -q -b feature
+    pcommit "feat: B" "src/B.kt=line B"
+    git -C "$W/private" checkout -q main
+    git -C "$W/private" merge -q --no-ff --no-commit feature
+    pcommit "Merge branch 'feature'" "src/A.kt=line from the merge"
+    eq "$(git -C "$W/private" rev-list --count --merges main)" 1 "private merges"
+    local before; before=$(pubhead)
+    mirror
+    eq "$(git -C "$W/public" log --reverse --format=%s "$before"..main | tr '\n' '|')" \
+        "feat: B|Merge branch 'feature'|" subjects
+    eq "$(git -C "$W/public" show --name-only --format= main)" "src/A.kt" "resolution files"
+    eq "$(cat "$W/public/src/A.kt")" "line from the merge" "A.kt"
+    eq "$(cat "$W/public/src/B.kt")" "line B" "B.kt"
+}
+
 case_dry_run_changes_nothing() {
     setup dryrun
     pcommit "feat: dry" "src/A.kt=dry"
@@ -192,6 +241,26 @@ case_conflicting_commit_refused() {
     eq "$(git -C "$W/public" status --porcelain)" "" "public working tree"
 }
 
+case_drifted_change_aligned() {
+    setup drift
+    pubcommit "src/A.kt=public line"
+    pubcommit "README.md=public readme"
+    pcommit "feat: clash" "src/A.kt=private line"
+    git -C "$W/private" checkout -q -b feature
+    pcommit "docs: readme" "README.md=private readme"
+    git -C "$W/private" checkout -q main
+    git -C "$W/private" merge -q --no-ff -m "Merge branch 'feature'" feature
+    local before; before=$(pubhead)
+    local out; out=$(mirror --align)
+    echo "$out"
+    echo "$out" | grep -q "^mirror .*feat: clash (aligned: src/A.kt)" || fail "no aligned mirror line"
+    echo "$out" | grep -q "^fold .*Merge branch 'feature'.*(aligned: README.md)" || fail "no aligned fold line"
+    eq "$(git -C "$W/public" log --reverse --format=%s "$before"..main | tr '\n' '|')" \
+        "feat: clash|Merge branch 'feature'|" subjects
+    eq "$(cat "$W/public/src/A.kt")" "private line" "A.kt"
+    eq "$(cat "$W/public/README.md")" "private readme" "README"
+}
+
 case_release_tag_created() {
     setup tag
     pcommit "build: release" "src/A.kt=release"
@@ -234,8 +303,8 @@ case_push_sends_main_and_the_new_tag_only() {
 
 ONLY=${ONLY:-}
 for c in "commits replayed filtered" "private-only commit skipped" "merge commit not replayed" \
-    "dry run changes nothing" "sync point advances" "missing sync point refused" "diverged tree refused" \
-    "align commit added" "conflicting commit refused" "release tag created" "existing tag refused" \
+    "conflicting branch folded" "merge resolution carried" "dry run changes nothing" "sync point advances" "missing sync point refused" "diverged tree refused" \
+    "align commit added" "conflicting commit refused" "drifted change aligned" "release tag created" "existing tag refused" \
     "no push without flag" "push sends main and the new tag only"; do
     [ -z "$ONLY" ] || [ "$ONLY" = "$c" ] || continue
     run_case "$c"

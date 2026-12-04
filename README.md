@@ -133,9 +133,12 @@ bash tools/mirror-public.sh --public <public-repo> --tag v1.0.N      # mirror an
 bash tools/mirror-public.sh --public <public-repo> --tag v1.0.N --push
 ```
 
-It replays every new non-merge commit after the sync point (the ref `refs/mirror/public`; the first run names
-it with `--since <commit>`) as a commit by `librecvs` at the original author date, without `Co-Authored-By`
-trailers and without commits left empty. The public `main` moves only when its tree then equals the development
-tree without those files; `--align` adds one commit that makes them equal. Nothing is pushed without `--push`,
+It walks the first-parent line of `main` after the sync point (the ref `refs/mirror/public`; the first run names
+it with `--since <commit>`) and replays each commit as a commit by `librecvs` at the original author date, without
+`Co-Authored-By` trailers and without commits left empty. A merge replays the commits of its branch one by one,
+plus one commit with the merge's message for its own conflict resolution; when a branch commit does not apply on
+its own (parallel branches edited the same lines), the branch is folded into one commit with the merge's change.
+The public `main` moves only when its tree then equals the development tree without those files; `--align` adds
+one commit that makes them equal, and lets a change that meets a drifted public file take the development copy. Nothing is pushed without `--push`,
 and then only `main` and the tag of this run. `bash tools/test-mirror-public.sh` checks the script against
 throwaway repositories.
