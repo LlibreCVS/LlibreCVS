@@ -8,15 +8,31 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
+import java.util.TimeZone
 
 /**
  * Capability changeset-update, requirement "The scope is chosen in a dialog" (design decisions 3, 13, 20): the scope
- * dialog's model, without showing the dialog.
+ * dialog's model and text, without showing the dialog.
  */
 class UpdateToChangesetDialogTest {
 
     @TempDir
     lateinit var temp: Path
+
+    @Test
+    @DisplayName("Dialog names the cut-off in local time")
+    fun dialogNamesTheCutoffInLocalTime() {
+        val previous = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
+        val message = try {
+            UpdateToChangesetDialog.message(ChangesetCutoff(Instant.parse("2026-11-01T12:00:00Z")))
+        } finally {
+            TimeZone.setDefault(previous)
+        }
+
+        assertEquals("Update to the trunk as of 2026-11-01 21:00:00.", message)
+    }
 
     @Test
     @DisplayName("Whole project is the default scope")

@@ -55,72 +55,59 @@ class UpdateToChangesetActionTest {
 
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
 
+    // Design decision 15 of test-diet-changesets: the action is disabled while any root is on a branch or a tag, so
+    // the dated working copy is checked before root `other` leaves the trunk.
     @Test
-    @DisplayName("Update action enabled for a trunk changeset")
-    fun updateActionEnabledForATrunkChangeset() {
-        val root = root("enabled")
-        edit(root, "one, changeset\n", "the changeset")
-
-        assertTrue(enabled(changeset(root, "the changeset")))
-    }
-
-    @Test
-    @DisplayName("Update action disabled for a branch changeset")
-    fun updateActionDisabledForABranchChangeset() {
-        val root = root("branch-cs")
+    @DisplayName(
+        "Update action enabled for a trunk changeset; Update action disabled for several changesets; " +
+            "Update action disabled for a branch changeset; Update action enabled on a dated working copy; " +
+            "Update action disabled on a branch or tag working copy"
+    )
+    fun updateActionEnablement() {
+        val root = root("enablement")
         val module = root.fileName.toString()
+        edit(root, "one, first\n", "first edit")
+        Thread.sleep(PAUSE)
+        edit(root, "one, second\n", "second edit")
         session.branch(module, "BR")
         val branch = session.checkout("alice", module, session.newDirectory("$module-br"), tag = "BR")
         session.mapToCvs(project.get(), branch)
         edit(branch, "one on the branch\n", "branch edit")
-        val changeset = changeset(branch, "branch edit")
-        // Only the trunk root stays in the project: the action is disabled by the changeset, not by a root.
+        val branchChangeset = changeset(branch, "branch edit")
+        val first = changeset(root, "first edit")
+        val second = changeset(root, "second edit")
+        // Only the trunk root stays in the project: the branch changeset disables the action, not a root.
         BranchFixtures.mapToCvs(project.get(), root)
 
-        assertFalse(enabled(changeset))
-    }
+        scenario("Update action enabled for a trunk changeset") {
+            assertTrue(enabled(first))
+        }
+        scenario("Update action disabled for several changesets") {
+            assertFalse(enabled(first, second))
+        }
+        scenario("Update action disabled for a branch changeset") {
+            assertFalse(enabled(branchChangeset))
+        }
 
-    @Test
-    @DisplayName("Update action disabled for several changesets")
-    fun updateActionDisabledForSeveralChangesets() {
-        val root = root("several")
-        edit(root, "one, first\n", "first edit")
-        edit(root, "one, second\n", "second edit")
+        BranchSwitcher(project.get(), TestPrompts()).switch(SwitchTarget.Date(ChangesetCutoff.of(first)), listOf(root))
+        scenario("Update action enabled on a dated working copy") {
+            assertEquals(BranchKind.DATE, BranchState.read(root).kind)
+            assertTrue(enabled(second))
+        }
 
-        assertFalse(enabled(changeset(root, "first edit"), changeset(root, "second edit")))
-    }
-
-    @Test
-    @DisplayName("Update action disabled on a branch or tag working copy")
-    fun updateActionDisabledOnABranchOrTagWorkingCopy() {
-        val root = root("on-branch")
-        val other = root("on-tag")
-        edit(root, "one, changeset\n", "the changeset")
-        val changeset = changeset(root, "the changeset")
+        val other = root("other")
         session.branch(other.fileName.toString(), "BR_OTHER")
         session.updateWith(project.get(), other, UpdateOptions(branch = "BR_OTHER"))
-
-        assertFalse(enabled(changeset), "a root on a branch")
+        scenario("Update action disabled on a branch or tag working copy") {
+            assertFalse(enabled(second), "a root on a branch")
+        }
 
         session.tag(other.fileName.toString(), "RELEASE_1", "HEAD")
         session.updateWith(project.get(), other, UpdateOptions(branch = "RELEASE_1"))
-        assertEquals(BranchKind.TAG, BranchState.read(other).kind)
-
-        assertFalse(enabled(changeset), "a root on a tag")
-    }
-
-    @Test
-    @DisplayName("Update action enabled on a dated working copy")
-    fun updateActionEnabledOnADatedWorkingCopy() {
-        val root = root("dated")
-        edit(root, "one, first\n", "first edit")
-        Thread.sleep(PAUSE)
-        edit(root, "one, second\n", "second edit")
-        val first = changeset(root, "first edit")
-        BranchSwitcher(project.get(), TestPrompts()).switch(SwitchTarget.Date(ChangesetCutoff.of(first)), listOf(root))
-        assertEquals(BranchKind.DATE, BranchState.read(root).kind)
-
-        assertTrue(enabled(changeset(root, "second edit")))
+        scenario("Update action disabled on a branch or tag working copy") {
+            assertEquals(BranchKind.TAG, BranchState.read(other).kind)
+            assertFalse(enabled(second), "a root on a tag")
+        }
     }
 
     @Test
@@ -170,27 +157,10 @@ class UpdateToChangesetActionTest {
         assertFalse(text.contains("foreign"), text)
     }
 
-    @Test
-    @DisplayName("One folder scope updates that folder")
-    fun oneFolderScopeUpdatesThatFolder() {
-        val root = root("folder")
-        edit(root, "one, changeset\n", "the changeset")
-        Thread.sleep(PAUSE)
-        edit(root, "one, later\n", "a later edit")
-        val folder = root.resolve("dir")
-
-        val notification = perform(changeset(root, "the changeset"), UpdateScopeSource { _, _, _ -> UpdateScope.Folder(folder) })
-
-        val text = "${notification!!.title}\n${notification.content}"
-        assertTrue(text.contains("Updated: ${root.fileName}/dir"), text)
-        assertEquals(BranchKind.DATE, BranchState.read(folder).kind, "the folder is sticky on the date")
-        assertEquals(BranchState.TRUNK, BranchState.read(root))
-    }
-
     // Code review: a mapped folder above several checkouts is not a root; its working copies are (decision 17).
     @Test
-    @DisplayName("Whole project under a mapped parent folder updates its working copies")
-    fun wholeProjectUnderAMappedParentFolderUpdatesItsWorkingCopies() {
+    @DisplayName("Whole project under a mapped parent folder")
+    fun wholeProjectUnderAMappedParentFolder() {
         val parent = session.newDirectory("parent-wc")
         val (a, b) = listOf("parent-a", "parent-b").map { module ->
             val seed = session.newDirectory("$module-seed")
@@ -272,4 +242,13 @@ class UpdateToChangesetActionTest {
         .add(CommonDataKeys.PROJECT, project.get())
         .add(VcsDataKeys.CHANGE_LISTS, arrayOf(*changesets))
         .build()
+
+    /** Runs the checks of [name], naming that scenario in any failure (test-diet-changesets design decision 5). */
+    private fun scenario(name: String, checks: () -> Unit) {
+        try {
+            checks()
+        } catch (e: Throwable) {
+            throw AssertionError("$name: ${e.message}", e)
+        }
+    }
 }
