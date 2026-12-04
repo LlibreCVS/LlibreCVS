@@ -42,13 +42,15 @@ class MergeBranchesTest {
     private val project = projectFixture(tempPathFixture(), openAfterCreation = true)
     private val prompts = TestPrompts()
 
-    // Review focus: the merge never moves a branch or another tag.
+    // Review focus: the merge never moves a branch or another tag; without BR_FIX_MERGED_TRUNK the merge uses one -j
+    // and reports no conflict.
     @Test
-    @DisplayName("Merge a branch into the trunk")
+    @DisplayName("Merge a branch into the trunk; First merge brings every change; Merge-point tag names")
     fun mergeABranchIntoTheTrunk() {
         val (a, b) = roots("into-trunk", listOf("BR_FIX"))
         session.tag(module(a), "RELEASE_1", "HEAD")
         val bobA = commit(a, "BR_FIX", ONE, "one\nfix\n")
+        commit(a, "BR_FIX", TWO, "two\nfix\n", bobA)
         commit(b, "BR_FIX", ONE, "one\nfix\n")
         val branchNumber = session.tagOf("${module(a)}/$ONE", "BR_FIX")
         val release = session.tagOf("${module(a)}/$ONE", "RELEASE_1")
@@ -57,27 +59,44 @@ class MergeBranchesTest {
 
         println(report?.text())
         for (root in listOf(a, b)) {
-            assertEquals("one\nfix\n", text(root, ONE))
-            assertSticky(root, "")
+            assertEquals("one\nfix\n", text(root, ONE), "[Merge a branch into the trunk] $ONE of $root")
+            assertSticky(root, "", "Merge a branch into the trunk")
         }
-        assertEquals(listOf(module(a), module(b)), report!!.switched)
-        assertEquals("Merged", report.switchedLabel)
-        assertTrue(report.conflicts.isEmpty() && report.failed.isEmpty(), report.text())
-        assertEquals(session.revision(bobA.resolve(ONE)), session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGING_TRUNK"))
-        assertEquals(branchNumber, session.tagOf("${module(a)}/$ONE", "BR_FIX"), "the branch tag must not move")
-        assertEquals(release, session.tagOf("${module(a)}/$ONE", "RELEASE_1"), "a plain tag must not move")
-        assertNull(session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGED_TRUNK"), "nothing is committed, the point stays")
+        assertEquals("two\nfix\n", text(a, TWO), "[First merge brings every change] $TWO of $a")
+        assertEquals(listOf(module(a), module(b)), report!!.switched, "[Merge a branch into the trunk] merged roots")
+        assertEquals("Merged", report.switchedLabel, "[Merge a branch into the trunk] label")
+        assertTrue(report.failed.isEmpty(), "[Merge a branch into the trunk] ${report.text()}")
+        assertEquals(emptyList<String>(), report.conflicts, "[First merge brings every change] conflicts")
+        assertEquals(
+            session.revision(bobA.resolve(ONE)), session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGING_TRUNK"),
+            "[Merge-point tag names] BR_FIX_MERGING_TRUNK on $ONE",
+        )
+        assertEquals(branchNumber, session.tagOf("${module(a)}/$ONE", "BR_FIX"), "[Merge a branch into the trunk] the branch tag must not move")
+        assertEquals(release, session.tagOf("${module(a)}/$ONE", "RELEASE_1"), "[Merge a branch into the trunk] a plain tag must not move")
+        assertNull(
+            session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGED_TRUNK"),
+            "[Merge a branch into the trunk] nothing is committed, the point stays",
+        )
         // Nothing reaches the trunk on the server before a commit.
-        assertEquals("one\n", text(session.checkout("bob", module(a), session.newDirectory("${module(a)}-check")), ONE))
+        assertEquals(
+            "one\n", text(session.checkout("bob", module(a), session.newDirectory("${module(a)}-check")), ONE),
+            "[Merge a branch into the trunk] $ONE on the server's trunk",
+        )
         // Decisions 13 and 14: the files changed with their revisions after the merge, the snapshot per file.
-        val merge = checkNotNull(MergeService.getInstance(project.get()).unfinished(a)) { "no unfinished merge recorded" }
-        assertEquals("BR_FIX" to "TRUNK", merge.source to merge.target)
-        assertEquals(mapOf(ONE to session.revision(a.resolve(ONE))), merge.files)
-        assertEquals(mapOf(ONE to session.revision(bobA.resolve(ONE)), TWO to session.revision(a.resolve(TWO))), merge.snapshot)
+        val merge = checkNotNull(MergeService.getInstance(project.get()).unfinished(a)) { "[Merge a branch into the trunk] no unfinished merge recorded" }
+        assertEquals("BR_FIX" to "TRUNK", merge.source to merge.target, "[Merge a branch into the trunk] recorded merge")
+        assertEquals(
+            mapOf(ONE to session.revision(a.resolve(ONE)), TWO to session.revision(a.resolve(TWO))), merge.files,
+            "[Merge a branch into the trunk] recorded files",
+        )
+        assertEquals(
+            mapOf(ONE to session.revision(bobA.resolve(ONE)), TWO to session.revision(bobA.resolve(TWO))), merge.snapshot,
+            "[Merge a branch into the trunk] recorded snapshot",
+        )
     }
 
     @Test
-    @DisplayName("Merge the trunk into a branch")
+    @DisplayName("Merge the trunk into a branch; Merge-point tag names")
     fun mergeTheTrunkIntoABranch() {
         val (a, _) = roots("trunk-into", listOf("BR_FIX"))
         session.updateWith(project.get(), a, UpdateOptions(branch = "BR_FIX"))
@@ -87,45 +106,18 @@ class MergeBranchesTest {
         val report = merger().merge(SwitchTarget.Trunk, listOf(a))
 
         println(report?.text())
-        assertEquals("two\ntrunk\n", text(a, TWO))
-        assertSticky(a, "BR_FIX")
-        assertEquals(listOf(module(a)), report!!.switched)
-        assertEquals(session.revision(bob.resolve(TWO)), session.tagOf("${module(a)}/$TWO", "TRUNK_MERGING_BR_FIX"))
+        assertEquals("two\ntrunk\n", text(a, TWO), "[Merge the trunk into a branch] $TWO")
+        assertSticky(a, "BR_FIX", "Merge the trunk into a branch")
+        assertEquals(listOf(module(a)), report!!.switched, "[Merge the trunk into a branch] merged roots")
+        assertEquals(
+            session.revision(bob.resolve(TWO)), session.tagOf("${module(a)}/$TWO", "TRUNK_MERGING_BR_FIX"),
+            "[Merge-point tag names] TRUNK_MERGING_BR_FIX on $TWO",
+        )
         // Nothing reaches the branch on the server before a commit.
-        assertEquals("two\n", text(session.checkout("bob", module(a), session.newDirectory("${module(a)}-check"), tag = "BR_FIX"), TWO))
-    }
-
-    @Test
-    @DisplayName("Merge-point tag names")
-    fun mergePointTagNames() {
-        val (a, b) = roots("names", listOf("BR_FIX"))
-        session.updateWith(project.get(), b, UpdateOptions(branch = "BR_FIX"))
-        refreshed(project.get())
-        val onBranch = commit(a, "BR_FIX", ONE, "one\nfix\n")
-        val onTrunk = commit(b, null, TWO, "two\ntrunk\n")
-
-        merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
-        merger().merge(SwitchTarget.Trunk, listOf(b))
-
-        assertEquals(session.revision(onBranch.resolve(ONE)), session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGING_TRUNK"))
-        assertEquals(session.revision(onTrunk.resolve(TWO)), session.tagOf("${module(b)}/$TWO", "TRUNK_MERGING_BR_FIX"))
-    }
-
-    // Review focus: without BR_FIX_MERGED_TRUNK the merge uses one -j and reports no conflict.
-    @Test
-    @DisplayName("First merge brings every change")
-    fun firstMergeBringsEveryChange() {
-        val (a, _) = roots("first", listOf("BR_FIX"))
-        val bob = commit(a, "BR_FIX", ONE, "one\nfirst\n")
-        commit(a, "BR_FIX", TWO, "two\nsecond\n", bob)
-
-        val report = merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
-
-        println(report?.text())
-        assertEquals("one\nfirst\n", text(a, ONE))
-        assertEquals("two\nsecond\n", text(a, TWO))
-        assertEquals(emptyList<String>(), report!!.conflicts)
-        assertEquals(listOf(module(a)), report.switched)
+        assertEquals(
+            "two\n", text(session.checkout("bob", module(a), session.newDirectory("${module(a)}-check"), tag = "BR_FIX"), TWO),
+            "[Merge the trunk into a branch] $TWO on the server's branch",
+        )
     }
 
     @Test
@@ -264,24 +256,32 @@ class MergeBranchesTest {
         assertEquals("one\nfix\n", text(b, ONE))
     }
 
+    // Review focus: nothing, not even the snapshot tag, happens before the answer.
     @Test
-    @DisplayName("Merge asks while the change list is still updating")
+    @DisplayName("Merge asks while the change list is still updating; Merge cancelled")
     fun mergeAsksWhileTheChangeListIsStillUpdating() {
-        val (a, _) = roots("lag", listOf("BR_FIX"))
+        val (a, b) = roots("lag", listOf("BR_FIX"))
         commit(a, "BR_FIX", ONE, "one\nfix\n")
         prompts.confirmMerge = false
+        var before = emptyMap<String, String>() to emptyMap<String, String>()
 
         val report = stillUpdating(project.get()) {
             TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
-            merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a))
+            before = contents(a) to contents(b)
+            merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a, b))
         }
 
         println(prompts.asked)
         assertEquals(1, prompts.asked.size, "${prompts.asked}")
-        assertTrue(prompts.asked.single().endsWith(STILL_UPDATING), prompts.asked.single())
-        assertEquals(null, report)
-        assertEquals(null, session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGING_TRUNK"), "no tag set")
-        assertEquals("one\n", text(a, ONE))
+        assertTrue(
+            prompts.asked.single().endsWith(STILL_UPDATING),
+            "[Merge asks while the change list is still updating] ${prompts.asked.single()}",
+        )
+        assertNull(report, "[Merge cancelled] report")
+        assertNull(session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGING_TRUNK"), "[Merge cancelled] no snapshot tag")
+        assertEquals("one\n", text(a, ONE), "[Merge cancelled] $ONE")
+        assertEquals(before, contents(a) to contents(b), "[Merge cancelled] both roots unchanged")
+        assertNull(MergeService.getInstance(project.get()).unfinished(a), "[Merge cancelled] unfinished merge")
     }
 
     @Test
@@ -301,25 +301,6 @@ class MergeBranchesTest {
         assertEquals(listOf(module(a)), report!!.switched)
         assertEquals("one\nfix\n", BranchFixtures.vfsText(a.resolve(ONE)))
         assertEquals(BranchFixtures.BehindVfs.OLD, behind.vfsTimestamp(), "the rest of the root is not reloaded")
-    }
-
-    // Review focus: nothing, not even the snapshot tag, happens before the answer.
-    @Test
-    @DisplayName("Merge cancelled")
-    fun mergeCancelled() {
-        val (a, b) = roots("cancel", listOf("BR_FIX"))
-        commit(a, "BR_FIX", ONE, "one\nfix\n")
-        TestData.edit(a.resolve(TWO), "two, alice's edit\n".toByteArray())
-        prompts.confirmMerge = false
-        val before = contents(a) to contents(b)
-
-        val report = merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a, b))
-
-        assertNull(report)
-        assertEquals(1, prompts.asked.size, "${prompts.asked}")
-        assertNull(session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGING_TRUNK"))
-        assertEquals(before, contents(a) to contents(b))
-        assertNull(MergeService.getInstance(project.get()).unfinished(a))
     }
 
     @Test
@@ -394,37 +375,45 @@ class MergeBranchesTest {
 
     // Review focus: the changed files are recorded under the cancelled indicator.
     @Test
-    @DisplayName("Merge cancelled during a root")
+    @DisplayName("Merge cancelled during a root; Cancelled merge root is not merged again")
     fun mergeCancelledDuringARoot() {
-        val (a, b) = mergeCancelledInA("cancel-during")
+        val (a, b) = roots("cancel-during", listOf("BR_FIX"))
+        commit(a, "BR_FIX", ONE, "one\nfix\n")
+        commit(b, "BR_FIX", ONE, "one\nfix\n")
+        val bBefore = contents(b)
+        val (cancelled, _) = BranchFixtures.notified(project.get()) {
+            runCancellable(CancellingIndicator.onFileOf(a)) { merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a, b)) }
+        }
 
-        println(cancelledReport.text())
-        val merge = checkNotNull(MergeService.getInstance(project.get()).unfinished(a)) { "no unfinished merge recorded" }
-        assertEquals("BR_FIX", merge.source)
-        assertTrue(merge.files.isNotEmpty(), "${merge.files}")
-        assertEquals(bBefore, contents(b))
-        assertNull(MergeService.getInstance(project.get()).unfinished(b))
-        assertNull(session.tagOf("${module(b)}/$ONE", "BR_FIX_MERGING_TRUNK"), "no snapshot tag in the root not reached")
-        assertNull(session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGED_TRUNK"), "the merge point stays")
-        assertEquals(
-            listOf(module(a) to BranchMerger.PARTLY_MERGED),
-            cancelledReport.cancelled,
+        println(cancelled!!.text())
+        val merge = checkNotNull(MergeService.getInstance(project.get()).unfinished(a)) {
+            "[Merge cancelled during a root] no unfinished merge recorded"
+        }
+        assertEquals("BR_FIX", merge.source, "[Merge cancelled during a root] recorded source")
+        assertTrue(merge.files.isNotEmpty(), "[Merge cancelled during a root] recorded files ${merge.files}")
+        assertEquals(bBefore, contents(b), "[Merge cancelled during a root] ${module(b)} unchanged")
+        assertNull(MergeService.getInstance(project.get()).unfinished(b), "[Merge cancelled during a root] unfinished merge of ${module(b)}")
+        assertNull(
+            session.tagOf("${module(b)}/$ONE", "BR_FIX_MERGING_TRUNK"),
+            "[Merge cancelled during a root] no snapshot tag in the root not reached",
         )
-        assertEquals(listOf(module(b) to "cancelled"), cancelledReport.skipped)
-        assertEquals(emptyList<String>(), cancelledReport.switched)
-        assertTrue(cancelledReport.failed.isEmpty(), "${cancelledReport.failed}")
-    }
-
-    @Test
-    @DisplayName("Cancelled merge root is not merged again")
-    fun cancelledMergeRootIsNotMergedAgain() {
-        val (a, b) = mergeCancelledInA("cancel-again")
+        assertNull(session.tagOf("${module(a)}/$ONE", "BR_FIX_MERGED_TRUNK"), "[Merge cancelled during a root] the merge point stays")
+        assertEquals(
+            listOf(module(a) to BranchMerger.PARTLY_MERGED), cancelled.cancelled,
+            "[Merge cancelled during a root] cancelled roots",
+        )
+        assertEquals(listOf(module(b) to "cancelled"), cancelled.skipped, "[Merge cancelled during a root] skipped roots")
+        assertEquals(emptyList<String>(), cancelled.switched, "[Merge cancelled during a root] merged roots")
+        assertTrue(cancelled.failed.isEmpty(), "[Merge cancelled during a root] failed roots: ${cancelled.failed}")
 
         val report = merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a, b))
 
         println(report?.text())
-        assertEquals(listOf(module(a) to "$UNFINISHED_MERGE BR_FIX"), report!!.skipped)
-        assertEquals(listOf(module(b)), report.switched)
+        assertEquals(
+            listOf(module(a) to "$UNFINISHED_MERGE BR_FIX"), report!!.skipped,
+            "[Cancelled merge root is not merged again] skipped roots",
+        )
+        assertEquals(listOf(module(b)), report.switched, "[Cancelled merge root is not merged again] merged roots")
     }
 
     @Test
@@ -477,22 +466,6 @@ class MergeBranchesTest {
         assertEquals(listOf("${module(a)}/$NEW" to ChangesetMerger.inTheWay(NEW)), report!!.failed)
     }
 
-    private lateinit var cancelledReport: BranchReport
-    private var bBefore = emptyMap<String, String>()
-
-    /** Roots `<prefix>-a` and `<prefix>-b` after a merge of `BR_FIX` cancelled on `<prefix>-a`'s first file. */
-    private fun mergeCancelledInA(prefix: String): Pair<Path, Path> {
-        val (a, b) = roots(prefix, listOf("BR_FIX"))
-        commit(a, "BR_FIX", ONE, "one\nfix\n")
-        commit(b, "BR_FIX", ONE, "one\nfix\n")
-        bBefore = contents(b)
-        val (report, _) = BranchFixtures.notified(project.get()) {
-            runCancellable(CancellingIndicator.onFileOf(a)) { merger().merge(SwitchTarget.Branch("BR_FIX"), listOf(a, b)) }
-        }
-        cancelledReport = report!!
-        return a to b
-    }
-
     private fun merger() = BranchMerger(project.get(), prompts)
 
     private fun module(root: Path): String = root.fileName.toString()
@@ -543,9 +516,11 @@ class MergeBranchesTest {
         return bob
     }
 
-    private fun assertSticky(root: Path, tag: String) {
+    /** Asserts that every working file of [root] carries [tag]; a failure names [scenario] when given. */
+    private fun assertSticky(root: Path, tag: String, scenario: String? = null) {
+        val prefix = scenario?.let { "[$it] " } ?: ""
         val files = session.workingFiles(root)
-        assertFalse(files.isEmpty())
-        for (file in files) assertEquals(tag, session.stickyTag(file), "sticky tag of $file")
+        assertFalse(files.isEmpty(), "${prefix}files of $root")
+        for (file in files) assertEquals(tag, session.stickyTag(file), "${prefix}sticky tag of $file")
     }
 }
