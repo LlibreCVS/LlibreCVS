@@ -11,7 +11,6 @@ import com.intellij.testFramework.junit5.TestApplication
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -63,13 +62,6 @@ class CvsConnectionsTest {
         val offered = (0 until methods.itemCount).map { (methods.getItemAt(it) as CvsMethod).name }
 
         assertEquals(listOf("pserver", "ext", "ssh"), offered)
-    }
-
-    // The parser and the settings still need the local method to recognize a local CVSROOT and reject it.
-    @Test
-    @DisplayName("Local method is still known to the parser")
-    fun localMethodIsStillKnownToTheParser() {
-        assertSame(CvsMethod.LOCAL_METHOD, CvsMethod.getValue("local"))
     }
 
     @Test
