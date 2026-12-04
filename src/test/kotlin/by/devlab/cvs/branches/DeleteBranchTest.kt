@@ -43,19 +43,23 @@ class DeleteBranchTest {
     // 2.1 Skipped roots
 
     @Test
-    @DisplayName("Root on the branch is skipped")
+    @DisplayName("Root on the branch is skipped; Report of a deletion")
     fun rootOnTheBranchIsSkipped() {
         val (a, b) = roots("onbranch", listOf("BR_FIX"))
         session.updateWith(project.get(), a, CvsTestSession.UpdateOptions(branch = "BR_FIX"))
         refreshed(project.get())
 
-        val report = deleter().delete("BR_FIX", listOf(a, b))
+        val (report, notification) = BranchFixtures.notified(project.get()) { deleter().delete("BR_FIX", listOf(a, b)) }
 
-        println(report?.text())
-        assertNull(tag(b, ONE, "BR_FIX"))
-        assertNotNull(tag(a, ONE, "BR_FIX"))
-        assertEquals(listOf(name(b)), report!!.switched)
-        assertEquals(listOf(name(a) to "on BR_FIX"), report.skipped)
+        val text = "${notification.title}\n${notification.content}"
+        println(text)
+        assertNull(tag(b, ONE, "BR_FIX"), "[Root on the branch is skipped] BR_FIX of ${name(b)}")
+        assertNotNull(tag(a, ONE, "BR_FIX"), "[Root on the branch is skipped] BR_FIX of ${name(a)}")
+        assertEquals(listOf(name(b)), report!!.switched, "[Root on the branch is skipped] deleted roots")
+        assertEquals(listOf(name(a) to "on BR_FIX"), report.skipped, "[Root on the branch is skipped] skipped roots")
+        assertEquals("Delete branch BR_FIX", notification.title, "[Report of a deletion] title")
+        assertTrue("Deleted: ${name(b)}" in notification.content, "[Report of a deletion] $text")
+        assertTrue("Skipped: ${name(a)}: on BR_FIX" in notification.content, "[Report of a deletion] $text")
     }
 
     @Test
@@ -136,19 +140,30 @@ class DeleteBranchTest {
         assertTrue("cannot be undone" in prompts.asked[1], prompts.asked[1])
     }
 
+    // Review focus: a removal on the branch is a change.
     @Test
-    @DisplayName("Fully merged branch has no unmerged files")
+    @DisplayName("Fully merged branch has no unmerged files; Dead branch head counts as unmerged")
     fun fullyMergedBranchHasNoUnmergedFiles() {
         val (a, b) = roots("merged", listOf("BR_FIX"))
-        val bob = commit(a, "BR_FIX", ONE, "one\nfix\n")
-        commit(a, "BR_FIX", TWO, "two\nfix\n", bob)
+        val bobA = commit(a, "BR_FIX", ONE, "one\nfix\n")
+        commit(a, "BR_FIX", TWO, "two\nfix\n", bobA)
         mergedThroughPlugin(a)
+        val bobB = commit(b, "BR_FIX", ONE, "one\nfix\n")
+        mergedThroughPlugin(b)
+        session.removeAndCommit(project.get(), bobB.resolve(ONE), "bob removes one.txt on BR_FIX")
         remap(a, b)
 
-        deleter().delete("BR_FIX", listOf(a))
+        deleter().delete("BR_FIX", listOf(a, b))
 
         println(prompts.asked.joinToString("\n"))
-        assertTrue(prompts.asked[0].startsWith("delete BR_FIX: unmerged {${name(a)}=0}"), prompts.asked[0])
+        assertTrue(
+            prompts.asked[0].startsWith("delete BR_FIX: unmerged {${name(a)}=0, "),
+            "[Fully merged branch has no unmerged files] ${prompts.asked[0]}",
+        )
+        assertTrue(
+            prompts.asked[0].startsWith("delete BR_FIX: unmerged {${name(a)}=0, ${name(b)}=1}"),
+            "[Dead branch head counts as unmerged] ${prompts.asked[0]}",
+        )
     }
 
     @Test
@@ -177,22 +192,6 @@ class DeleteBranchTest {
             assertNotNull(tag(a, ONE, "BR_FIX_MERGED_TRUNK"))
             assertNotNull(tag(a, ONE, "BR_FIX_MERGING_TRUNK"))
         }
-    }
-
-    // Review focus: a removal on the branch is a change.
-    @Test
-    @DisplayName("Dead branch head counts as unmerged")
-    fun deadBranchHeadCountsAsUnmerged() {
-        val (a, b) = roots("dead", listOf("BR_FIX"))
-        val bob = commit(a, "BR_FIX", ONE, "one\nfix\n")
-        mergedThroughPlugin(a)
-        session.removeAndCommit(project.get(), bob.resolve(ONE), "bob removes one.txt on BR_FIX")
-        remap(a, b)
-
-        deleter().delete("BR_FIX", listOf(a))
-
-        println(prompts.asked.joinToString("\n"))
-        assertTrue(prompts.asked[0].startsWith("delete BR_FIX: unmerged {${name(a)}=1}"), prompts.asked[0])
     }
 
     // Review focus, decision 14: a directory alice's trunk working copy does not have.
@@ -225,14 +224,26 @@ class DeleteBranchTest {
     @Test
     @DisplayName("Branch deleted in all roots")
     fun branchDeletedInAllRoots() {
-        val (a, b) = roots("all", listOf("BR_FIX"))
+        val (a, b) = roots("all", listOf("BR_FIX", "BR_RELEASE"))
+        // Decision 12: the deleted branch leaves the list, its counts with it, without loading the list again.
+        val loadedAt = 1_700_000_000_000L
+        for (root in listOf(a, b)) {
+            lists().set(
+                root, listOf("BR_FIX", "BR_RELEASE"), loadedAt, files = 2,
+                coverage = mapOf("BR_FIX" to 2, "BR_RELEASE" to 2), missingDirs = mapOf("BR_FIX" to 0, "BR_RELEASE" to 0),
+            )
+        }
 
         val report = deleter().delete("BR_FIX", listOf(a, b))
 
         println(report?.text())
         for (root in listOf(a, b)) {
             for (file in listOf(ONE, TWO)) assertNull(tag(root, file, "BR_FIX"), "BR_FIX of ${name(root)}/$file")
-            assertFalse("BR_FIX" in lists().list(root)!!.branches, "list of ${name(root)}")
+            val list = checkNotNull(lists().list(root)) { "list of ${name(root)}" }
+            assertEquals(listOf("BR_RELEASE"), list.branches, "list of ${name(root)}")
+            assertEquals(mapOf("BR_RELEASE" to 2), list.coverage, "counts of ${name(root)}")
+            assertEquals(mapOf("BR_RELEASE" to 0), list.missingDirs, "directories without the branch in ${name(root)}")
+            assertEquals(loadedAt, list.loadedAt, "the list of ${name(root)} is not loaded again")
             assertEquals(BranchState.TRUNK, BranchState.read(root))
             assertEquals("one\n", text(root, ONE))
             assertEquals("two\n", text(root, TWO))
@@ -283,60 +294,71 @@ class DeleteBranchTest {
         assertFalse("BR_FIX" in lists().list(a)!!.branches)
     }
 
+    // Review focus, decision 17: a module with Cyrillic paths, as in BranchCyrillicTest.
     @Test
-    @DisplayName("Merge-point tags deleted")
+    @DisplayName("Merge-point tags deleted; Cyrillic branch deleted")
     fun mergePointTagsDeleted() {
-        val (a, _) = roots("tags", listOf("BR_FIX"))
-        commit(a, "BR_FIX", ONE, "one\nfix\n")
+        val (a, b) = roots("tags", listOf("BR_FIX"), mapOf(CYR_ONE to "один\n", CYR_TWO to "два\n"))
+        val bob = commit(a, "BR_FIX", CYR_ONE, "один\nправка на ветке\n")
         session.tag(module(a), "BR_FIX_MERGED_TRUNK", "BR_FIX")
         session.tag(module(a), "TRUNK_MERGED_BR_FIX", "HEAD")
         session.tag(module(a), "BR_FIX_MERGING_TRUNK", "BR_FIX")
         session.tag(module(a), "TRUNK_MERGING_BR_FIX", "HEAD")
-        remap(a)
+        commit(a, "BR_FIX", CYR_TWO, "два\nправка на ветке\n", bob)
+        remap(a, b)
 
         val report = deleter().delete("BR_FIX", listOf(a))
 
+        println(prompts.asked.joinToString("\n"))
         println(report?.text())
-        for (file in listOf(ONE, TWO)) {
+        assertTrue(
+            prompts.asked[0].startsWith(
+                "delete BR_FIX: unmerged {${name(a)}=1}, skipped [], failed [], " +
+                    "tags [BR_FIX_MERGED_TRUNK, BR_FIX_MERGING_TRUNK, TRUNK_MERGED_BR_FIX, TRUNK_MERGING_BR_FIX]",
+            ),
+            "[Cyrillic branch deleted] ${prompts.asked[0]}",
+        )
+        for (file in listOf(CYR_ONE, CYR_TWO)) {
+            assertNull(tag(a, file, "BR_FIX"), "[Cyrillic branch deleted] BR_FIX of $file")
             for (merged in listOf("BR_FIX_MERGED_TRUNK", "TRUNK_MERGED_BR_FIX", "BR_FIX_MERGING_TRUNK", "TRUNK_MERGING_BR_FIX")) {
-                assertNull(tag(a, file, merged), "$merged of $file")
+                assertNull(tag(a, file, merged), "[Merge-point tags deleted] $merged of $file")
             }
         }
+        assertEquals(listOf(name(a)), report!!.switched, "[Cyrillic branch deleted] deleted roots")
     }
 
+    // Review focus: deleting BR must leave BR_FIX and its merge points alone.
     @Test
-    @DisplayName("Other tags kept")
+    @DisplayName("Other tags kept; Prefix branch keeps the longer branch's tags")
     fun otherTagsKept() {
-        val (a, _) = roots("others", listOf("BR_FIX", "BR_RELEASE"))
+        val (a, _) = roots("others", listOf("BR", "BR_FIX", "BR_RELEASE"))
+        session.tag(module(a), "BR_MERGED_TRUNK", "BR")
         session.tag(module(a), "BR_FIX_MERGED_TRUNK", "BR_FIX")
         session.tag(module(a), "BR_RELEASE_MERGED_TRUNK", "BR_RELEASE")
         session.tag(module(a), "RELEASE_1", "HEAD")
+        val prefixKept = listOf("BR_FIX", "BR_FIX_MERGED_TRUNK").associateWith { tag(a, ONE, it) }
         val before = listOf("BR_RELEASE_MERGED_TRUNK", "RELEASE_1", "BR_RELEASE").associateWith { tag(a, ONE, it) }
+
+        deleter().delete("BR", listOf(a))
+
+        println(prompts.asked.joinToString("\n"))
+        val prefix = "Prefix branch keeps the longer branch's tags"
+        assertNull(tag(a, ONE, "BR"), "[$prefix] BR")
+        assertNull(tag(a, ONE, "BR_MERGED_TRUNK"), "[$prefix] BR_MERGED_TRUNK")
+        for ((name, revision) in prefixKept) {
+            assertNotNull(revision, "[$prefix] $name before")
+            assertEquals(revision, tag(a, ONE, name), "[$prefix] $name")
+        }
+        assertEquals(listOf("BR_FIX", "BR_RELEASE"), lists().list(a)!!.branches, "[$prefix] list")
 
         deleter().delete("BR_FIX", listOf(a))
 
-        assertNull(tag(a, ONE, "BR_FIX_MERGED_TRUNK"))
+        assertNull(tag(a, ONE, "BR_FIX_MERGED_TRUNK"), "[Other tags kept] BR_FIX_MERGED_TRUNK")
         for ((name, revision) in before) {
-            assertNotNull(revision, name)
-            assertEquals(revision, tag(a, ONE, name), name)
+            assertNotNull(revision, "[Other tags kept] $name before")
+            assertEquals(revision, tag(a, ONE, name), "[Other tags kept] $name")
         }
-        assertTrue("BR_RELEASE" in lists().list(a)!!.branches)
-    }
-
-    @Test
-    @DisplayName("Report of a deletion")
-    fun reportOfADeletion() {
-        val (a, b) = roots("report", listOf("BR_FIX"))
-        session.updateWith(project.get(), a, CvsTestSession.UpdateOptions(branch = "BR_FIX"))
-        refreshed(project.get())
-
-        val (_, notification) = BranchFixtures.notified(project.get()) { deleter().delete("BR_FIX", listOf(a, b)) }
-
-        val text = "${notification.title}\n${notification.content}"
-        println(text)
-        assertEquals("Delete branch BR_FIX", notification.title)
-        assertTrue("Deleted: ${name(b)}" in notification.content, text)
-        assertTrue("Skipped: ${name(a)}: on BR_FIX" in notification.content, text)
+        assertTrue("BR_RELEASE" in lists().list(a)!!.branches, "[Other tags kept] list")
     }
 
     @Test
@@ -356,46 +378,6 @@ class DeleteBranchTest {
         assertFalse("BR_FIX" in lists().list(a)!!.branches)
         assertFalse("BR_FIX" in lists().list(copy)!!.branches)
         assertTrue("BR_FIX" in lists().list(b)!!.branches)
-    }
-
-    // Review focus: deleting BR must leave BR_FIX and its merge points alone.
-    @Test
-    @DisplayName("Prefix branch keeps the longer branch's tags")
-    fun prefixBranchKeepsTheLongerBranchsTags() {
-        val (a, _) = roots("prefix", listOf("BR", "BR_FIX"))
-        session.tag(module(a), "BR_FIX_MERGED_TRUNK", "BR_FIX")
-        session.tag(module(a), "BR_MERGED_TRUNK", "BR")
-
-        deleter().delete("BR", listOf(a))
-
-        println(prompts.asked.joinToString("\n"))
-        assertNull(tag(a, ONE, "BR"))
-        assertNull(tag(a, ONE, "BR_MERGED_TRUNK"))
-        assertNotNull(tag(a, ONE, "BR_FIX"))
-        assertNotNull(tag(a, ONE, "BR_FIX_MERGED_TRUNK"))
-        assertEquals(listOf("BR_FIX"), lists().list(a)!!.branches)
-    }
-
-    // Review focus, decision 17: a module with Cyrillic paths, as in BranchCyrillicTest.
-    @Test
-    @DisplayName("Cyrillic branch deleted")
-    fun cyrillicBranchDeleted() {
-        val (a, b) = roots("cyr", listOf("BR_CYR"), mapOf(CYR_ONE to "один\n", CYR_TWO to "два\n"))
-        val bob = commit(a, "BR_CYR", CYR_TWO, "два\nправка на ветке\n")
-        session.server.cvs("rtag", "-r", "BR_CYR", "BR_CYR_MERGED_TRUNK", module(a))
-        commit(a, "BR_CYR", CYR_ONE, "один\nправка на ветке\n", bob)
-        remap(a, b)
-
-        val report = deleter().delete("BR_CYR", listOf(a))
-
-        println(prompts.asked.joinToString("\n"))
-        println(report?.text())
-        assertTrue(prompts.asked[0].startsWith("delete BR_CYR: unmerged {${name(a)}=1}, skipped [], failed [], tags [BR_CYR_MERGED_TRUNK]"), prompts.asked[0])
-        for (file in listOf(CYR_ONE, CYR_TWO)) {
-            assertNull(tag(a, file, "BR_CYR"), "BR_CYR of $file")
-            assertNull(tag(a, file, "BR_CYR_MERGED_TRUNK"), "BR_CYR_MERGED_TRUNK of $file")
-        }
-        assertEquals(listOf(name(a)), report!!.switched)
     }
 
     // 2.4 Failures do not stop the other roots
