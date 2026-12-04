@@ -288,6 +288,7 @@ class BranchPopupTest {
         assertTrue(switchOf(BranchPopupModel.build(project.get(), opening = true).entries, "BR_RELEASE").enabled)
     }
 
+    // Code review: the popup must not act on a change list that may be stale; building it only reads the merges.
     @Test
     @DisplayName("Unfinished merge is shown")
     fun unfinishedMergeIsShown() {
@@ -296,8 +297,10 @@ class BranchPopupTest {
         mapToCvs(project.get(), a, b)
         refreshed(project.get())
         lists(a to listOf("BR_FIX"), b to listOf("BR_FIX"))
+        // An added file no longer in CVS/Entries would count as rolled back by a refresh: a synchronous refresh while
+        // the popup is built would drop it before the entries are made, and "2 files left" would not hold.
         MergeService.getInstance(project.get()).record(
-            a, MergeService.UnfinishedMerge("BR_FIX", "TRUNK", mapOf("one.txt" to "1.1", "dir/two.txt" to "1.1"), emptyMap()),
+            a, MergeService.UnfinishedMerge("BR_FIX", "TRUNK", mapOf("one.txt" to "1.1", "added.txt" to "0"), emptyMap()),
         )
 
         val model = BranchPopupModel.build(project.get(), opening = true)
@@ -322,25 +325,6 @@ class BranchPopupTest {
         } finally {
             operations.finish()
         }
-    }
-
-    // Code review: the popup must not act on a change list that may be stale; building it only reads the merges.
-    @Test
-    @DisplayName("Building the popup does not change unfinished merges")
-    fun buildingThePopupDoesNotChangeUnfinishedMerges() {
-        val a = workingCopy(temp.get(), "module-a")
-        mapToCvs(project.get(), a)
-        refreshed(project.get())
-        lists(a to listOf("BR_FIX"))
-        // An added file no longer in CVS/Entries would count as rolled back by a refresh.
-        val merge = MergeService.UnfinishedMerge("BR_FIX", "TRUNK", mapOf("added.txt" to "0"), emptyMap())
-        MergeService.getInstance(project.get()).record(a, merge)
-
-        val model = BranchPopupModel.build(project.get(), opening = true)
-        println(model.render())
-
-        // A synchronous refresh would have dropped the merge before the entries were built; a later one may.
-        assertTrue(items(model.entries).any { it.text == "merging BR_FIX: 1 file left" }, model.render())
     }
 
     @Test
