@@ -90,6 +90,16 @@ class TagIndexTest {
     }
 
     @Test
+    @DisplayName("A module whose tags were not read is not untagged while another module of the root is loaded")
+    fun moduleNotReadIsNotUntagged() {
+        val index = TagIndex.EMPTY.replacing("m", TagIndex.build(mapOf("m/a.txt" to emptyList())))
+
+        assertEquals("", index.rowText(listOf(file("other/x.txt", "1.2"))))
+        assertFalse(index.isUntagged("other/x.txt", "1.2", removal = false))
+        assertEquals("1 untagged", index.rowText(listOf(file("m/a.txt", "1.2"))))
+    }
+
+    @Test
     @DisplayName("An unknown RCS file has no repository path")
     fun unknownRcsFile() {
         assertNull(TagIndex.repositoryPath("/c/repo", "/elsewhere/m/a.txt,v"))
