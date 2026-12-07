@@ -44,6 +44,10 @@
       <add-to-group group-id="CommittedChangesToolbar" anchor="after" relative-to-action="LibreCVS.MergeChangeset"/>
       <add-to-group group-id="ChangesViewPopupMenu" anchor="after" relative-to-action="LibreCVS.MergeChangeset"/>
     </action>
+    <action id="LibreCVS.CopyFileList" class="by.devlab.cvs.history.CopyFileListAction" text="Copy File List"
+            description="Copy the files of the selected commit and those without the current week tag">
+      <add-to-group group-id="ChangesViewPopupMenu" anchor="after" relative-to-action="LibreCVS.UndoChangeset"/>
+    </action>
     <action id="LibreCVS.ShowFileHistory" class="by.devlab.cvs.history.ShowFileHistoryAction" text="Show History"
             description="Open the CVS history of the selected file of the commit" icon="AllIcons.Vcs.History">
       <add-to-group group-id="Vcs.RepositoryChangesBrowserMenu" anchor="last"/>

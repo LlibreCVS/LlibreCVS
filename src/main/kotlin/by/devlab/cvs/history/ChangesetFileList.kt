@@ -1,0 +1,64 @@
+package by.devlab.cvs.history
+
+import com.intellij.cvsSupport2.changeBrowser.CvsChangeList.FileRevision
+import java.nio.file.Path
+
+/**
+ * The text "Copy File List" puts into the clipboard (repository-tags, requirement "Copy File List of a changeset"):
+ * the changeset's files, then those whose revision lacks the current week tag.
+ */
+object ChangesetFileList {
+
+    /** A CVS working copy of the project: its folder and its module path (`""` for the repository root). */
+    data class WorkingCopy(val root: Path, val module: String)
+
+    /**
+     * The files of [files] except removals, written by [display] and sorted as the changed-files tree shows them;
+     * then, when some of them lack [weekTag] at their revision in [tags], an empty line, `Not tagged <weekTag>:` and
+     * those files. A file whose module [tags] does not cover (or with no [tags]) is never listed as not tagged.
+     */
+    fun text(files: List<FileRevision>, tags: TagIndex?, weekTag: String, display: (String) -> String): String {
+        val listed = files.filterNot { it.removal() }
+            .associateBy { it.path() }.values
+            .map { display(it.path()) to it }
+            .sortedWith(compareBy(TREE_ORDER) { it.first })
+        val notTagged = listed.filter { (_, file) ->
+            tags != null && tags.covers(file.path()) && weekTag !in tags.tagsOf(file.path(), file.number())
+        }
+        val first = listed.joinToString("\n") { it.first }
+        if (notTagged.isEmpty()) return first
+        return first + "\n\nNot tagged $weekTag:\n" + notTagged.joinToString("\n") { it.first }
+    }
+
+    /**
+     * How [repositoryPath] is written: inside the working copy of [workingCopies] with the deepest matching module and
+     * below [base], its path relative to [base]; otherwise the repository path; both with a leading `/`.
+     */
+    fun displayPath(repositoryPath: String, workingCopies: List<WorkingCopy>, base: Path?): String {
+        val copy = workingCopies
+            .filter { it.module.isEmpty() || repositoryPath.startsWith(it.module.trimEnd('/') + "/") }
+            .maxByOrNull { it.module.length }
+        if (copy != null && base != null) {
+            val rest = if (copy.module.isEmpty()) repositoryPath else repositoryPath.substring(copy.module.trimEnd('/').length + 1)
+            val local = copy.root.resolve(rest).toAbsolutePath().normalize()
+            val home = base.toAbsolutePath().normalize()
+            if (local.startsWith(home) && local != home) return "/" + home.relativize(local).joinToString("/")
+        }
+        return "/" + repositoryPath.trimStart('/')
+    }
+
+    /** At each folder level its subfolders first, then its files, each by name ignoring case. */
+    private val TREE_ORDER = Comparator<String> { a, b ->
+        val left = a.trim('/').split('/')
+        val right = b.trim('/').split('/')
+        for (i in 0 until minOf(left.size, right.size)) {
+            if (left[i] == right[i]) continue
+            val leftFolder = i < left.size - 1
+            val rightFolder = i < right.size - 1
+            if (leftFolder != rightFolder) return@Comparator if (leftFolder) -1 else 1
+            val byName = left[i].compareTo(right[i], ignoreCase = true)
+            return@Comparator if (byName != 0) byName else left[i].compareTo(right[i])
+        }
+        left.size - right.size
+    }
+}

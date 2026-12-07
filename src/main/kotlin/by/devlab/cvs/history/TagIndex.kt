@@ -25,7 +25,8 @@ class TagIndex private constructor(
     fun isUntagged(path: String, revision: String, removal: Boolean): Boolean =
         !removal && covers(path) && tagsOf(path, revision).isEmpty()
 
-    private fun covers(path: String): Boolean = modules == null || modules.any { path.startsWith(prefix(it)) }
+    /** Whether the tags of [path] were read (its module is loaded). */
+    fun covers(path: String): Boolean = modules == null || modules.any { path.startsWith(prefix(it)) }
 
     /**
      * The text a commit row shows for the commit's [files] (design decisions 2-5): the union of their tags sorted by

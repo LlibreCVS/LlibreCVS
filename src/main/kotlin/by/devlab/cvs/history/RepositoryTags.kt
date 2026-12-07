@@ -13,6 +13,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import org.jetbrains.annotations.TestOnly
@@ -86,9 +87,7 @@ class RepositoryTags(private val project: Project) : Disposable {
         future.whenComplete { _, _ -> pending -= future }
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
-                read(environment, module)
-            } catch (e: Throwable) {
-                LOG.warn("Could not read the tags of $module from ${environment.cvsRootAsString}", e)
+                load(environment, module)
             } finally {
                 future.complete(Unit)
             }
@@ -96,8 +95,21 @@ class RepositoryTags(private val project: Project) : Disposable {
         return future
     }
 
-    private fun read(environment: CvsEnvironment, module: String) {
-        if (project.isDisposed) return
+    /**
+     * Reads the tags of every file of [module] on the calling thread, as [reload] does; whether they were read. A
+     * cancel of the current progress indicator ends it with [ProcessCanceledException].
+     */
+    fun load(environment: CvsEnvironment, module: String): Boolean = try {
+        read(environment, module)
+    } catch (e: ProcessCanceledException) {
+        throw e
+    } catch (e: Throwable) {
+        LOG.warn("Could not read the tags of $module from ${environment.cvsRootAsString}", e)
+        false
+    }
+
+    private fun read(environment: CvsEnvironment, module: String): Boolean {
+        if (project.isDisposed) return false
         val operation = TagsOperation(environment, module)
         val missing = mutableListOf<String>()
         val error = CvsRunner.run(project, CommandCvsHandler("Load tags", operation, false), onMessage = { message ->
@@ -105,11 +117,12 @@ class RepositoryTags(private val project: Project) : Disposable {
         }) ?: missing.firstOrNull()
         if (error != null) {
             LOG.warn("Could not read the tags of $module from ${environment.cvsRootAsString}: $error")
-            return
+            return false
         }
         val loaded = TagIndex.build(operation.names)
         indices.compute(environment.cvsRootAsString) { _, current -> (current ?: TagIndex.EMPTY).replacing(module, loaded) }
         changed()
+        return true
     }
 
     /**
