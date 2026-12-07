@@ -4,6 +4,7 @@ import com.intellij.cvsSupport2.CvsVcs2
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import com.intellij.cvsSupport2.changeBrowser.CvsCommittedChangesProvider
 import com.intellij.cvsSupport2.changeBrowser.CvsRepositoryLocation
+import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.project.Project
@@ -74,7 +75,9 @@ class TagRowDecorator(private val project: Project) : CommittedChangeListDecorat
         /**
          * What the CVS provider gives a Repository panel (design decisions 7, 11, 17a): the row decorator, repainted
          * whenever tags change, and a tag read for the panel's [location] (for every CVS root of the project when it
-         * is null); the panel registers its roots so that their history loads read tags, until it is disposed.
+         * is null); the panel registers its roots so that their history loads read tags, until it is disposed. Copy File
+         * List is a popup action of the panel: the platform puts popup actions into the changeset context menu right
+         * after the CommittedChangesToolbar group, and not into the toolbar.
          */
         @JvmStatic
         fun install(project: Project, manager: DecoratorManager, location: RepositoryLocation?): VcsCommittedViewAuxiliary {
@@ -92,7 +95,8 @@ class TagRowDecorator(private val project: Project) : CommittedChangeListDecorat
             manager.install(decorator)
             roots.forEach(tags::panelOpened)
             locations.filterNot { it.environment.isOffline }.forEach { tags.reload(it.environment, it.moduleName) }
-            return VcsCommittedViewAuxiliary(emptyList(), {
+            val popupActions = listOfNotNull(ActionManager.getInstance().getAction("LibreCVS.CopyFileList"))
+            return VcsCommittedViewAuxiliary(popupActions, {
                 closed.set(true)
                 manager.remove(decorator)
                 Disposer.dispose(listening)

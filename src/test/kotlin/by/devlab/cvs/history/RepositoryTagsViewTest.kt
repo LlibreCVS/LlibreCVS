@@ -3,13 +3,25 @@ package by.devlab.cvs.history
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import com.intellij.cvsSupport2.changeBrowser.CvsCommittedChangesProvider
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration
+import com.intellij.openapi.actionSystem.ActionGroup
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.impl.ActionToolbarImpl
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.FileStatus
 import com.intellij.openapi.vcs.changes.committed.ChangeListFilteringStrategy
 import com.intellij.openapi.vcs.changes.committed.CommittedChangeListDecorator
 import com.intellij.openapi.vcs.changes.committed.CommittedChangeListsListener
 import com.intellij.openapi.vcs.changes.committed.CommittedChangesFilterKey
 import com.intellij.openapi.vcs.changes.committed.DecoratorManager
+import com.intellij.openapi.vcs.changes.committed.ProjectCommittedChangesPanel
+import com.intellij.ui.PopupHandler
+import com.intellij.util.ui.UIUtil
+import com.intellij.testFramework.runInEdtAndWait
+import java.util.function.Function
+import javax.swing.JComponent
 import com.intellij.ui.JBColor
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
@@ -116,6 +128,69 @@ class RepositoryTagsViewTest {
         assertEquals(listOf(FileStatus.MODIFIED, FileStatus.ADDED), changeset.changes.map { it.fileStatus })
         assertEquals(listOf(null, null), changeset.changes.map { it.getOriginText(project.get()) })
         assertEquals("", tags.rowText(changeset))
+    }
+
+    // The platform builds the Repository tab's changeset context menu from the CommittedChangesToolbar group, the popup
+    // actions the VCS provider returns for the panel and Copy Revision Number; the test takes the group of the popup
+    // handler the platform installed on the panel's changes tree, not a group named in plugin.xml.
+    @Test
+    @DisplayName("Copy File List in the context menu only")
+    fun copyFileListInTheContextMenuOnly() {
+        runInEdtAndWait {
+            val panel = ProjectCommittedChangesPanel(project.get(), CvsCommittedChangesProvider(project.get()))
+            try {
+                val popup = actionIds(treePopupGroup(panel))
+                val expected = listOf(
+                    "LibreCVS.PutOnTag", "LibreCVS.UpdateToChangeset", "LibreCVS.MergeChangeset",
+                    "LibreCVS.UndoChangeset", "LibreCVS.CopyFileList",
+                )
+                val start = popup.indexOf(expected.first())
+                assertTrue(start >= 0, "no Put on Tag in the context menu: $popup")
+                assertEquals(expected, popup.subList(start, minOf(popup.size, start + expected.size)), "$popup")
+
+                val toolbars = UIUtil.findComponentsOfType(panel, ActionToolbarImpl::class.java)
+                    .filter { it.place == "CommittedChangesTree" }
+                assertEquals(1, toolbars.size, "the Repository toolbar")
+                val toolbar = actionIds(toolbars.single().actionGroup)
+                assertTrue("LibreCVS.UndoChangeset" in toolbar, "$toolbar")
+                assertTrue("LibreCVS.CopyFileList" !in toolbar, "$toolbar")
+            } finally {
+                Disposer.dispose(panel)
+            }
+        }
+    }
+
+    /** The action group of the context menu the platform installed on the changeset tree of [panel]. */
+    private fun treePopupGroup(panel: JComponent): ActionGroup {
+        for (tree in UIUtil.findComponentsOfType(panel, JComponent::class.java)) {
+            for (handler in tree.mouseListeners.filterIsInstance<PopupHandler>()) {
+                val values = generateSequence<Class<*>>(handler.javaClass) { it.superclass }
+                    .flatMap { it.declaredFields.asSequence() }
+                    .onEach { it.isAccessible = true }
+                    .map { it.get(handler) }
+                    .toList()
+                if ("CommittedChangesTreePopup" !in values) continue
+                values.filterIsInstance<ActionGroup>().firstOrNull()?.let { return it }
+                @Suppress("UNCHECKED_CAST")
+                values.filterIsInstance<Function<*, *>>().firstOrNull()
+                    ?.let { return (it as Function<ActionManager, ActionGroup>).apply(ActionManager.getInstance()) }
+            }
+        }
+        error("no CommittedChangesTreePopup context menu installed on the Repository panel")
+    }
+
+    /** The ids of the actions of [group], with its non-popup subgroups flattened as a menu shows them. */
+    private fun actionIds(group: ActionGroup): List<String> {
+        val manager = ActionManager.getInstance()
+        val children: List<AnAction> =
+            if (group is DefaultActionGroup) group.getChildActionsOrStubs().toList() else group.getChildren(null).toList()
+        return children.flatMap { child ->
+            val id = manager.getId(child)
+            when {
+                child is ActionGroup && !child.templatePresentation.isPopupGroup -> listOfNotNull(id) + actionIds(child)
+                else -> listOfNotNull(id)
+            }
+        }
     }
 
     private class RecordingDecoratorManager : DecoratorManager {
