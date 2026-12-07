@@ -1,3 +1,13 @@
+<h2>1.0.11</h2>
+<p>Released 2026-12-07.</p>
+<h3>Copy File List</h3>
+<p>A new action, <b>Copy File List</b>, in the context menu of a changeset in the <b>Repository</b> tab of the Version Control tool window puts the files of that commit into the clipboard — for example to collect a fix's files before a release and see which of them still lack this week's tag.</p>
+<ul>
+<li><b>One file per line, in the order of the changed-files tree</b>: the path from the project's folder, or <code>/</code> and the repository path for a file outside the project's working copies. Files the commit removed are left out.</li>
+<li><b>Files without the weekly tag are listed again</b>: when some files' revisions in this commit do not carry the current week tag (<code>Dwwyyyy</code>), an empty line, <code>Not tagged &lt;tag&gt;:</code> and those files follow.</li>
+<li><b>Tags are loaded first when needed</b>, in the background with a progress you can cancel. If they cannot be read, the file list is still copied and a warning says the not-tagged list may be incomplete.</li>
+<li>Enabled for one selected changeset; nothing is written to the working copy or the repository.</li>
+</ul>
 <h2>1.0.10</h2>
 <p>Released 2026-12-04.</p>
 <h3>Cancelling a login</h3>
