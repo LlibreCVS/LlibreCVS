@@ -52,7 +52,7 @@ class ChangesetFileListTest {
         )
 
         assertEquals(
-            "/module-a/src/App.txt\n/module-a/src/Login.txt\n/module-a/Main.txt\n\n" +
+            "/module-a/src/App.txt\n\n" +
                 "Not tagged D502026:\n/module-a/src/Login.txt\n/module-a/Main.txt",
             ChangesetFileList.text(changeset, tags, "D502026", display),
         )
@@ -64,8 +64,19 @@ class ChangesetFileListTest {
         val files = listOf(file("module-a/Old.txt", "1.5", removal = true), file("module-a/Main.txt", "1.4"))
 
         assertEquals(
-            "/module-a/Main.txt\n\nNot tagged D502026:\n/module-a/Main.txt",
+            "Not tagged D502026:\n/module-a/Main.txt",
             ChangesetFileList.text(files, TagIndex.build(emptyMap()), "D502026", display),
+        )
+    }
+
+    @Test
+    @DisplayName("Copy File List with no tagged file")
+    fun copyFileListWithNoTaggedFile() {
+        val tags = TagIndex.build(changeset.associate { it.path() to listOf("D492026" to it.number()) })
+
+        assertEquals(
+            "Not tagged D502026:\n/module-a/src/App.txt\n/module-a/src/Login.txt\n/module-a/Main.txt",
+            ChangesetFileList.text(changeset, tags, "D502026", display),
         )
     }
 
@@ -112,7 +123,7 @@ class ChangesetFileListTest {
             val tags = TagIndex.build(mapOf("module-a/Main.txt" to listOf("D502026" to tagged)))
             val older = selected(file("module-a/Main.txt", "1.2", time = 1_000), tags = tags)
             val newer = selected(file("module-a/Main.txt", "1.3", time = 2_000), tags = tags)
-            val expected = if (tagged == "1.2") "/module-a/Main.txt\n\nNot tagged D502026:\n/module-a/Main.txt" else "/module-a/Main.txt"
+            val expected = if (tagged == "1.2") "Not tagged D502026:\n/module-a/Main.txt" else "/module-a/Main.txt"
             assertEquals(expected, ChangesetFileList.text(listOf(older, newer), "D502026"), "tag on $tagged")
             assertEquals(expected, ChangesetFileList.text(listOf(newer, older), "D502026"), "tag on $tagged, reversed")
         }

@@ -5,7 +5,8 @@ import java.nio.file.Path
 
 /**
  * The text "Copy File List" puts into the clipboard (repository-tags, requirement "Copy File List of a changeset"):
- * the files of the selected changesets, then those whose newest selected revision lacks the current week tag.
+ * the files of the selected changesets whose newest selected revision carries the current week tag, then those that
+ * lack it.
  */
 object ChangesetFileList {
 
@@ -30,9 +31,10 @@ object ChangesetFileList {
     /**
      * The files of [changesets], each once with its newest revision among them (the latest commit time; on a tie the
      * later one in selection order), except those whose newest revision removed them, written by their changeset's
-     * display and sorted as the changed-files tree shows them; then, when some of them lack [weekTag] at that revision
-     * in their changeset's tags, an empty line, `Not tagged <weekTag>:` and those files. A file whose module the tags
-     * do not cover (or with no tags) is never listed as not tagged.
+     * display and sorted as the changed-files tree shows them, in two lists: first those that carry [weekTag] at that
+     * revision in their changeset's tags; then, when some lack it, `Not tagged <weekTag>:` and those files, after an
+     * empty line when the first list is not empty. A file whose module the tags do not cover (or with no tags) is
+     * always in the first list.
      */
     fun text(changesets: List<Selected>, weekTag: String): String {
         val newest = LinkedHashMap<Pair<String, String>, Pair<Selected, FileRevision>>()
@@ -46,12 +48,13 @@ object ChangesetFileList {
         val listed = newest.values.filterNot { (_, file) -> file.removal() }
             .map { (changeset, file) -> Triple(changeset.display(file.path()), changeset.tags, file) }
             .sortedWith(compareBy(TREE_ORDER) { it.first })
-        val notTagged = listed.filter { (_, tags, file) ->
+        val (notTagged, tagged) = listed.partition { (_, tags, file) ->
             tags != null && tags.covers(file.path()) && weekTag !in tags.tagsOf(file.path(), file.number())
         }
-        val first = listed.joinToString("\n") { it.first }
+        val first = tagged.joinToString("\n") { it.first }
         if (notTagged.isEmpty()) return first
-        return first + "\n\nNot tagged $weekTag:\n" + notTagged.joinToString("\n") { it.first }
+        val second = "Not tagged $weekTag:\n" + notTagged.joinToString("\n") { it.first }
+        return if (tagged.isEmpty()) second else "$first\n\n$second"
     }
 
     /**

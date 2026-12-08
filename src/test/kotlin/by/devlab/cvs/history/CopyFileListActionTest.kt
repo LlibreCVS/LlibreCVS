@@ -62,7 +62,7 @@ class CopyFileListActionTest {
         val text = perform(changeset)
 
         assertEquals(
-            "/copy-list/src/App.txt\n/copy-list/src/Login.txt\n/copy-list/Main.txt\n\n" +
+            "/copy-list/src/App.txt\n\n" +
                 "Not tagged $WEEK:\n/copy-list/src/Login.txt\n/copy-list/Main.txt",
             text,
         )
@@ -117,7 +117,7 @@ class CopyFileListActionTest {
         val text = perform(first, second)
 
         assertEquals(
-            "/copy-union/src/App.txt\n/copy-union/src/Login.txt\n/copy-union/Main.txt\n\n" +
+            "/copy-union/src/App.txt\n\n" +
                 "Not tagged $WEEK:\n/copy-union/src/Login.txt\n/copy-union/Main.txt",
             text,
         )
