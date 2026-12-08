@@ -1,3 +1,12 @@
+<h2>1.0.13</h2>
+<p>Released 2026-12-08.</p>
+<h3>Copy File List for several changesets</h3>
+<ul>
+<li><b>Copy File List now works for several selected changesets</b> in the <b>Repository</b> tab of the Version Control tool window, for example all the commits of one task: their files are copied as one list, each file once, in the order of the changed-files tree.</li>
+<li><b>The newest revision of a file among the selected changesets decides</b>: a file that this revision removed is left out, so a file added and removed inside the selection is not listed; the <code>Not tagged &lt;tag&gt;:</code> list checks the weekly tag on that revision.</li>
+<li><b>Missing tags are loaded in one background task</b> for all the repositories and modules involved, with a progress you can cancel.</li>
+<li>With one changeset selected, the action copies exactly what it did before.</li>
+</ul>
 <h2>1.0.12</h2>
 <p>Released 2026-12-08.</p>
 <h3>Copy File List in the Repository tab's context menu</h3>
