@@ -17,7 +17,11 @@ class ChangesetFileListTest {
     private val copies = listOf(WorkingCopy(base.resolve("module-a"), "module-a"))
     private val display = { path: String -> ChangesetFileList.displayPath(path, copies, base) }
 
-    private fun file(path: String, revision: String, removal: Boolean = false) = FileRevision(path, revision, removal, 0L)
+    private fun file(path: String, revision: String, removal: Boolean = false, time: Long = 0L) =
+        FileRevision(path, revision, removal, time)
+
+    private fun selected(vararg files: FileRevision, tags: TagIndex? = null) =
+        ChangesetFileList.Selected("repo", files.toList(), tags, display)
 
     private val changeset = listOf(
         file("module-a/Main.txt", "1.4"),
@@ -87,5 +91,40 @@ class ChangesetFileListTest {
         assertEquals(first, ChangesetFileList.text(changeset, null, "D502026", display))
         val otherModule = TagIndex.EMPTY.replacing("module-b", TagIndex.build(emptyMap()))
         assertEquals(first, ChangesetFileList.text(changeset, otherModule, "D502026", display))
+    }
+
+    @Test
+    @DisplayName("Copy File List unites several changesets")
+    fun copyFileListUnitesSeveralChangesets() {
+        val first = selected(file("module-a/Main.txt", "1.2", time = 1_000), file("module-a/src/App.txt", "1.2", time = 1_000))
+        val second = selected(file("module-a/Main.txt", "1.3", time = 2_000), file("module-a/src/Login.txt", "1.2", time = 2_000))
+
+        assertEquals(
+            "/module-a/src/App.txt\n/module-a/src/Login.txt\n/module-a/Main.txt",
+            ChangesetFileList.text(listOf(first, second), "D502026"),
+        )
+    }
+
+    @Test
+    @DisplayName("Copy File List checks the newest selected revision")
+    fun copyFileListChecksTheNewestSelectedRevision() {
+        for (tagged in listOf("1.2", "1.3")) {
+            val tags = TagIndex.build(mapOf("module-a/Main.txt" to listOf("D502026" to tagged)))
+            val older = selected(file("module-a/Main.txt", "1.2", time = 1_000), tags = tags)
+            val newer = selected(file("module-a/Main.txt", "1.3", time = 2_000), tags = tags)
+            val expected = if (tagged == "1.2") "/module-a/Main.txt\n\nNot tagged D502026:\n/module-a/Main.txt" else "/module-a/Main.txt"
+            assertEquals(expected, ChangesetFileList.text(listOf(older, newer), "D502026"), "tag on $tagged")
+            assertEquals(expected, ChangesetFileList.text(listOf(newer, older), "D502026"), "tag on $tagged, reversed")
+        }
+    }
+
+    @Test
+    @DisplayName("Copy File List leaves out a file removed by the newest selected commit")
+    fun copyFileListLeavesOutAFileRemovedByTheNewestSelectedCommit() {
+        val older = selected(file("module-a/Old.txt", "1.2", time = 1_000), file("module-a/Back.txt", "1.2", removal = true, time = 1_000))
+        val newer = selected(file("module-a/Old.txt", "1.3", removal = true, time = 2_000), file("module-a/Back.txt", "1.3", time = 2_000))
+
+        assertEquals("/module-a/Back.txt", ChangesetFileList.text(listOf(older, newer), "D502026"))
+        assertEquals("/module-a/Back.txt", ChangesetFileList.text(listOf(newer, older), "D502026"))
     }
 }

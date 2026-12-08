@@ -104,8 +104,49 @@ class CopyFileListActionTest {
         val other = CommittedChangeListImpl("other", "other VCS", "bob", 1, Date(), emptyList())
 
         assertEquals(true to true, presentation(changeset))
-        assertEquals(true to false, presentation(changeset, changeset))
+        assertEquals(true to true, presentation(changeset, changeset))
         assertFalse(presentation(other).first)
+        assertFalse(presentation(changeset, other).first)
+    }
+
+    @Test
+    @DisplayName("Copy File List unites several changesets")
+    fun copyFileListUnitesSeveralChangesets() {
+        val (first, second) = twoChangesets("copy-union")
+
+        val text = perform(first, second)
+
+        assertEquals(
+            "/copy-union/src/App.txt\n/copy-union/src/Login.txt\n/copy-union/Main.txt\n\n" +
+                "Not tagged $WEEK:\n/copy-union/src/Login.txt\n/copy-union/Main.txt",
+            text,
+        )
+    }
+
+    /**
+     * A module [name] with `Main.txt`, `src/App.txt` and `src/Login.txt` checked out into the project's base
+     * directory; a first commit edits `Main.txt` and `src/App.txt` (revisions 1.2), a second one `Main.txt` (1.3) and
+     * `src/Login.txt` (1.2); [WEEK] is put on `src/App.txt` 1.2 and `Main.txt` 1.2 only. Returns both changesets.
+     */
+    private fun twoChangesets(name: String): Pair<CvsChangeList, CvsChangeList> {
+        val files = listOf("Main.txt", "src/App.txt", "src/Login.txt")
+        val seed = session.newDirectory("$name-seed")
+        files.forEach { TestData.write(seed.resolve(it), "$it\n".toByteArray()) }
+        session.importModule("alice", seed, name)
+        val copy = session.checkout("alice", name, Path.of(project.get().basePath!!))
+        session.mapToCvs(project.get(), copy)
+        val firstFiles = listOf("Main.txt", "src/App.txt").map { copy.resolve(it) }
+        firstFiles.forEach { TestData.edit(it, "first\n".toByteArray()) }
+        session.commit(project.get(), firstFiles, "first of two")
+        val secondFiles = listOf("Main.txt", "src/Login.txt").map { copy.resolve(it) }
+        secondFiles.forEach { TestData.edit(it, "second\n".toByteArray()) }
+        session.commit(project.get(), secondFiles, "second of two")
+        session.server.cvs("rtag", "-r", "1.2", WEEK, "$name/src/App.txt")
+        session.server.cvs("rtag", "-r", "1.2", WEEK, "$name/Main.txt")
+        refreshed(project.get())
+        val changesets = session.changesets(project.get(), copy)
+        val first = changesets.single { it.comment.trim() == "first of two" }
+        return first to changesets.single { it.comment.trim() == "second of two" }
     }
 
     /**
@@ -137,12 +178,12 @@ class CopyFileListActionTest {
         return event.presentation.isVisible to event.presentation.isEnabled
     }
 
-    /** Runs the action on [changeset] and returns the text it put into the clipboard. */
-    private fun perform(changeset: CvsChangeList): String {
+    /** Runs the action on [changesets] and returns the text it put into the clipboard. */
+    private fun perform(vararg changesets: CvsChangeList): String {
         val clipboard = CopyPasteManager.getInstance()
         clipboard.setContents(StringSelection(MARKER))
         val action = CopyFileListAction { WEEK }
-        runInEdtAndWait { action.actionPerformed(TestActionEvent.createTestEvent(action, context(changeset))) }
+        runInEdtAndWait { action.actionPerformed(TestActionEvent.createTestEvent(action, context(*changesets))) }
         val deadline = System.currentTimeMillis() + 120_000
         while (System.currentTimeMillis() < deadline) {
             val text = clipboard.getContents<String>(DataFlavor.stringFlavor)
