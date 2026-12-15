@@ -6,6 +6,7 @@ import by.devlab.cvs.branches.BranchFixtures.refreshed
 import by.devlab.cvs.errors.CvsErrorDialogs
 import by.devlab.cvs.errors.CvsErrorPresenter
 import by.devlab.cvs.errors.OfflineRoots
+import com.intellij.cvsSupport2.CvsResultEx
 import com.intellij.cvsSupport2.CvsStatusEnvironment
 import com.intellij.cvsSupport2.CvsVcs2
 import com.intellij.cvsSupport2.checkinProject.CvsRollbackEnvironment
@@ -405,6 +406,17 @@ class OfflineRootTest {
         val revisions = session.history(project.get(), a.resolve(ONE))
 
         assertEquals(setOf("1.1", "1.1.1.1"), revisions.map { it.number }.toSet())
+    }
+
+    @Test
+    @DisplayName("Verify failure of an offline root keeps the baseline text")
+    fun verifyFailureOfAnOfflineRootKeepsTheBaselineText() {
+        val a = root("offline-verify-failure", emptyList())
+        val result = CvsResultEx().apply { addError(CvsException(CvsErrorPresenter.OFFLINE, rootOf(a))) }
+
+        val failure = offline(a) { CvsRepositoryContentVerifier.failureOf(result, arrayOf(path(a))) }
+
+        assertEquals(CvsErrorPresenter.OFFLINE + " The existing baseline was not changed.", failure?.message)
     }
 
     /** The stock Create Tag command for [ONE] of [root]. */

@@ -115,6 +115,10 @@ public final class CvsRepositoryContentVerifier {
            : new IOException(CvsErrorPresenter.OFFLINE + CvsErrorPresenter.UNCHANGED_BASELINE);
   }
 
+  public static @Nullable IOException failureOf(@NotNull CvsResult result, FilePath @NotNull [] filePaths) {
+    return result.getErrorsAndWarnings().isEmpty() ? null : repositoryFailure(result.getErrorsAndWarnings());
+  }
+
   private static @NotNull IOException repositoryFailure(@NotNull List<VcsException> failures) {
     String detail = null;
     for (VcsException failure : failures) {
