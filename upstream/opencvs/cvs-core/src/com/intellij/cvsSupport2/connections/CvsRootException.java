@@ -16,7 +16,8 @@
 package com.intellij.cvsSupport2.connections;
 
 import com.intellij.CvsBundle;
-import com.intellij.openapi.ui.Messages;
+import by.devlab.cvs.errors.CvsErrorDialogs;
+import by.devlab.cvs.errors.CvsErrorPresenter;
 
 /**
  * @author Bas Leijdekkers
@@ -51,9 +52,7 @@ public class CvsRootException extends RuntimeException {
   }
 
   public void show(){
-    final String message = getMessage();
-    if (message != null) {
-      Messages.showErrorDialog(message, CvsBundle.message("error.title.invalid.cvs.root"));
-    }
+    // LibreCVS upstream-patch: the dialog says what is wrong with the root and how to enter it, not the raw message.
+    CvsErrorDialogs.show(null, CvsBundle.message("error.title.invalid.cvs.root"), CvsErrorPresenter.INSTANCE.text(this), this);
   }
 }

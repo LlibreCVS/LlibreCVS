@@ -32,6 +32,9 @@ object CvsErrorPresenter {
     const val OFFLINE: String = "The CVS command did not run: the CVS root is in offline mode. Turn it off with " +
         "VCS > CVS > Toggle Offline Mode and repeat the operation."
 
+    /** What follows the failure text of Verify Local Content with Repository. */
+    const val UNCHANGED_BASELINE: String = " The existing baseline was not changed."
+
     private const val ROOT_FORM = ":pserver:user@host:/path/to/repository"
     private const val MAX_DEPTH = 10
     private const val LOGIN_CANCELLED_MESSAGE = "Authentication canceled"
@@ -73,8 +76,7 @@ object CvsErrorPresenter {
             Kind.LOGIN_CANCELLED -> (if (target.host == null) "The login" else "The login to ${target.host}") +
                 " was cancelled. If the CVS root is now offline, turn offline mode off with VCS > CVS > Toggle " +
                 "Offline Mode."
-            Kind.LOCAL_FILE -> "Cannot read or write ${libraryText(matched)}. Close the program that holds the file, " +
-                "check that it is not read-only, and repeat the operation."
+            Kind.LOCAL_FILE -> localFileText(matched)
             Kind.SERVER -> {
                 val message = ownText(error)
                 val advice = SERVER_ADVICE.firstOrNull { message.contains(it.first) }?.second
@@ -83,6 +85,19 @@ object CvsErrorPresenter {
             Kind.OTHER -> ownText(error)
         })
     }
+
+    /**
+     * The text of a failed operation on local files (baseline, `CVS/Entries`): a file system error says what to do,
+     * any other failure keeps its text. Unlike [text] it never words an end of file or a socket error as a lost
+     * connection.
+     */
+    fun localText(error: Throwable): String {
+        val fileError = chain(error).firstOrNull { it is FileSystemException || it is FileNotFoundException }
+        return if (fileError != null) localFileText(fileError) else ownText(error)
+    }
+
+    private fun localFileText(matched: Throwable): String = "Cannot read or write ${libraryText(matched)}. Close the " +
+        "program that holds the file, check that it is not read-only, and repeat the operation."
 
     /** The error in its user-oriented form; a warning and an already rewritten error are returned as they are. */
     fun userOriented(error: VcsException): VcsException {
