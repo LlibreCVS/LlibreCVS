@@ -15,6 +15,8 @@
  */
 package com.intellij.cvsSupport2.checkinProject;
 
+import by.devlab.cvs.errors.CvsErrorNotifier;
+import by.devlab.cvs.errors.CvsErrorPresenter;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.CvsUtil;
 import com.intellij.cvsSupport2.application.CvsEntriesManager;
@@ -24,6 +26,8 @@ import com.intellij.cvsSupport2.cvsExecution.DefaultCvsOperationExecutorCallback
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler;
 import com.intellij.cvsSupport2.cvshandlers.CvsHandler;
 import com.intellij.history.LocalHistory;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.diagnostic.Logger;
@@ -39,17 +43,14 @@ import com.intellij.openapi.vcs.rollback.DefaultRollbackEnvironment;
 import com.intellij.openapi.vcs.rollback.RollbackProgressListener;
 import com.intellij.openapi.vcs.ui.VcsBalloonProblemNotifier;
 import com.intellij.openapi.vfs.VirtualFile;
+import kotlin.Unit;
 import org.jetbrains.annotations.NotNull;
 import org.netbeans.lib.cvsclient.admin.Entry;
-import org.netbeans.lib.cvsclient.connection.ConnectionSettings;
 
 import java.io.File;
 import java.io.IOException;
-import java.net.ConnectException;
-import java.net.NoRouteToHostException;
-import java.net.SocketTimeoutException;
-import java.net.UnknownHostException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -216,41 +217,32 @@ public class CvsRollbackEnvironment extends DefaultRollbackEnvironment {
   }
 
   /**
-   * LibreCVS upstream-patch: what the user is told when the repository restore of Rollback failed: the first error,
-   * how many more there are, and for a failure to connect what to do. The IDE log has every error in full.
+   * LibreCVS upstream-patch: what the user is told when the repository restore of Rollback failed: the first error in
+   * its user-oriented form, how many more there are, and for a failure to connect that the other files are untouched.
+   * Retry runs {@code retry} (the same restore again); Show Details has the technical text of every error.
    */
-  public static @NotNull String restoreFailureText(@NotNull List<? extends VcsException> failures) {
-    final VcsException first = failures.isEmpty() ? null : failures.get(0);
-    final String message = first == null ? null : first.getMessage();
-    final StringBuilder text = new StringBuilder(CvsBundle.message(
-      "message.rollback.remote.failed.cause",
-      message == null || message.isBlank() ? CvsBundle.message("message.error.rollback.unknown") : message.strip()));
-    if (failures.size() > 1) {
-      text.append(' ').append(CvsBundle.message("message.rollback.remote.failed.more", failures.size() - 1));
+  public static @NotNull Notification restoreFailureNotification(@NotNull List<? extends VcsException> failures,
+                                                                 @NotNull Runnable retry) {
+    final List<VcsException> errors = new ArrayList<>(failures);
+    String text = CvsErrorPresenter.INSTANCE.summary(errors);
+    if (!errors.isEmpty() && CvsErrorPresenter.INSTANCE.isConnection(errors.get(0))) {
+      text += " The files not received stay as they were.";
     }
-    if (first != null && hasCause(first, SocketTimeoutException.class)) {
-      text.append(' ').append(CvsBundle.message("message.rollback.remote.failed.timeout",
-                                                ConnectionSettings.MAX_CONNECT_TIMEOUT_MILLIS / 1000));
-    }
-    if (first != null && isConnectionFailure(first)) {
-      text.append(' ').append(CvsBundle.message("message.rollback.remote.failed.connection"));
-    }
-    return text.toString();
+    return CvsErrorNotifier.notification("Rollback could not get the files from the CVS server", text,
+                                         restoreFailureDetails(errors), NotificationType.ERROR, () -> {
+        retry.run();
+        return Unit.INSTANCE;
+      });
   }
 
-  private static boolean isConnectionFailure(@NotNull Throwable failure) {
-    return hasCause(failure, SocketTimeoutException.class) || hasCause(failure, ConnectException.class) ||
-           hasCause(failure, NoRouteToHostException.class) || hasCause(failure, UnknownHostException.class);
+  private static @NotNull String restoreFailureDetails(@NotNull List<? extends VcsException> failures) {
+    final List<String> details = new ArrayList<>();
+    for (VcsException failure : failures) {
+      details.add(CvsErrorPresenter.INSTANCE.details(failure));
+    }
+    return String.join("\n\n", details);
   }
 
-  private static boolean hasCause(@NotNull Throwable failure, @NotNull Class<? extends Throwable> type) {
-    Throwable cause = failure;
-    for (int depth = 0; cause != null && depth < 10; depth++) {
-      if (type.isInstance(cause)) return true;
-      cause = cause.getCause();
-    }
-    return false;
-  }
 
   private static void removeEntry(@NotNull FilePath filePath, @NotNull List<? super VcsException> exceptions) {
     try {
@@ -292,10 +284,11 @@ public class CvsRollbackEnvironment extends DefaultRollbackEnvironment {
               if (error.isWarning()) LOG.info(error.getMessage());
               else LOG.warn(error);
             }
-            VcsBalloonProblemNotifier.showOverChangesView(
-              myProject,
-              restoreFailureText(restoreFailures(handler)),
-              MessageType.ERROR);
+            // LibreCVS upstream-patch: a LibreCVS notification with Retry (the same files again) and Show Details;
+            // the technical text it shows is in the log too.
+            final List<VcsException> failures = restoreFailures(handler);
+            LOG.warn("CVS restore failed\n" + restoreFailureDetails(failures));
+            restoreFailureNotification(failures, () -> scheduleRepositoryRestore(Arrays.asList(files))).notify(myProject);
           }
           else {
             for (VcsException warning : handler.getErrorsExceptAborted()) {
