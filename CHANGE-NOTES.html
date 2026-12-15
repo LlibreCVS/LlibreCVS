@@ -1,3 +1,19 @@
+<h2>1.0.16</h2>
+<p>Released 2026-12-15.</p>
+<h3>The remaining CVS error dialogs say what happened and what to do</h3>
+<p>1.0.15 reworded the errors of CVS commands. The error dialogs outside the commands still showed raw text, such as an exception message, "wrong remote repository" or the whole content of a <code>CVS/Entries</code> file. They now use the same user-oriented texts.</p>
+<ul>
+<li><b>A CVS root that cannot be used is named with the form to enter</b>, under the title "Invalid CVS Root": the root is empty, the connection method is missing or not supported, the user, host or repository path cannot be read, or the root is a local repository, which LibreCVS does not support. The message shows the form <code>:pserver:user@host:/path/to/repository</code>.</li>
+<li><b>Test Connection</b> in the CVS root settings reports a failed connection or login with the same messages as the CVS commands, for example that the server did not answer within 10 seconds, instead of "Authentication canceled" or the raw text of the CVS library.</li>
+<li><b>The Next button of the Checkout and Import wizards now reports a failed login</b> in a "CVS Login" dialog. Until now the wizard just did not advance and showed nothing. A password prompt you cancel yourself opens no dialog. A repository tree that cannot be read is reported with the user-oriented text too.</li>
+<li><b>A damaged <code>CVS/Entries</code> file is reported by a notification</b>, one per directory, instead of a dialog that showed the whole file. The notification says that the CVS state of the directory's files is unknown and what to do; <b>Show Details</b> holds the content of the file.</li>
+<li><b>The Local Content Baseline actions</b> (Clear, Create, Verify) say which file cannot be read or written and what to do. Verify on a CVS root in offline mode says so and leaves the existing baseline unchanged.</li>
+<li><b>The tag chooser reports a failed tag loading once</b>, in its own dialog, as "Cannot load tags: " followed by the user-oriented text; until now the same failure was shown twice.</li>
+</ul>
+<h3>Fixes</h3>
+<ul>
+<li><b>Update and Commit on a CVS root in offline mode now report it.</b> Until now both sent nothing to the server and finished without an error, as if they had succeeded. They now fail with "The CVS command did not run: the CVS root is in offline mode." and the way to turn it off, <b>VCS → CVS → Toggle Offline Mode</b>. The working copy and the repository are untouched.</li>
+</ul>
 <h2>1.0.15</h2>
 <p>Released 2026-12-15.</p>
 <h3>CVS errors say what happened and what to do</h3>
