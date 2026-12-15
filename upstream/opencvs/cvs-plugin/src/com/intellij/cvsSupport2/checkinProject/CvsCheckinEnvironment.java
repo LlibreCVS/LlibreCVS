@@ -110,8 +110,6 @@ public class CvsCheckinEnvironment implements CheckinEnvironment {
       dirsToPrune);
 
     executor.performActionSync(handler, CvsOperationExecutorCallback.EMPTY);
-    // LibreCVS upstream-patch: a root in offline mode sends nothing and reports nothing; say so instead of success.
-    by.devlab.cvs.errors.OfflineRoots.report(executor.getResult(), files);
     // LibreCVS upstream-patch: the Repository view shows the tag on the new revisions at once (repository-tags).
     if ((weekTag || cvsConfiguration.TAG_AFTER_PROJECT_COMMIT) && executor.hasNoErrors()) {
       by.devlab.cvs.history.CommitTags.committed(

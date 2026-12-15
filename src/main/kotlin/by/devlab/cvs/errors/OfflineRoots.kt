@@ -3,7 +3,6 @@ package by.devlab.cvs.errors
 import com.intellij.cvsSupport2.application.CvsEntriesManager
 import com.intellij.cvsSupport2.connections.CvsEnvironment
 import com.intellij.cvsSupport2.errorHandling.CvsException
-import com.intellij.openapi.cvsIntegration.CvsResult
 import com.intellij.openapi.vcs.FilePath
 import com.intellij.openapi.vcs.VcsException
 
@@ -39,12 +38,5 @@ object OfflineRoots {
         if (reported.isNotEmpty()) return null
         val offline = roots.firstOrNull { it.isValid && it.isOffline } ?: return null
         return CvsException(CvsErrorPresenter.OFFLINE, offline.cvsRootAsString)
-    }
-
-    /** Adds [error] of [files] to [result] when the command reported no error and was not cancelled. */
-    @JvmStatic
-    fun report(result: CvsResult, files: Array<FilePath>) {
-        if (result.hasErrors() || result.isCanceled) return
-        error(files)?.let(result::addError)
     }
 }
