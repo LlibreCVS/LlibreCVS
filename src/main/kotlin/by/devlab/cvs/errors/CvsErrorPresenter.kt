@@ -1,6 +1,7 @@
 package by.devlab.cvs.errors
 
 import com.intellij.cvsSupport2.errorHandling.CvsException
+import com.intellij.openapi.vcs.VcsException
 import org.netbeans.lib.cvsclient.connection.AuthenticationException
 import org.netbeans.lib.cvsclient.connection.ConnectionSettings
 import org.netbeans.lib.cvsclient.connection.UnknownUserException
@@ -51,7 +52,7 @@ object CvsErrorPresenter {
         val target = Target.of(cvsRoot)
         val server = if (target.host == null) "The CVS server" else "The CVS server ${target.host}"
         val toServer = if (target.host == null) "the CVS server" else "the CVS server ${target.host}"
-        return when (kind) {
+        return hide(cvsRoot, when (kind) {
             Kind.TIMEOUT -> "$server did not answer in time (the plugin waits at most " +
                 "${ConnectionSettings.MAX_CONNECT_TIMEOUT_MILLIS / 1000} s for the connection). Check the network or " +
                 "VPN and repeat the operation."
@@ -74,7 +75,56 @@ object CvsErrorPresenter {
                 "The CVS server reported: $message" + (advice?.let { " $it" } ?: "")
             }
             Kind.OTHER -> ownText(error)
+        })
+    }
+
+    /** The error in its user-oriented form; a warning and an already rewritten error are returned as they are. */
+    fun userOriented(error: VcsException): VcsException {
+        if (error.isWarning || error is UserOriented) return error
+        val rewritten = if (error is CvsException) UserOrientedCvsException(text(error), error)
+        else UserOrientedVcsException(text(error), error)
+        error.virtualFile?.let { rewritten.virtualFile = it }
+        return rewritten
+    }
+
+    fun userOriented(errors: List<VcsException>): List<VcsException> = errors.map { userOriented(it) }
+
+    /** The text the CVS library or server gave, for code that matches on it. */
+    fun originalText(error: VcsException): String = ((error as? UserOriented)?.original ?: error).message
+
+    /** The lines of the error tab: the user-oriented text first, the technical text after it when it differs. */
+    fun treeLines(error: VcsException): Array<String> {
+        val original = (error as? UserOriented)?.original ?: return error.messages
+        return (listOf(error.message) + original.messages.filter { it != error.message }).toTypedArray()
+    }
+
+    /** The technical text behind an error: its original messages, the CVS root without a password, the cause chain. */
+    fun details(error: Throwable): String {
+        val source = (error as? UserOriented)?.original ?: error
+        val cvsRoot = (source as? CvsException)?.cvsRoot
+        val lines = buildList {
+            if (source is VcsException) addAll(source.messages) else add(ownText(source))
+            if (cvsRoot != null) add("CVS root: $cvsRoot")
+            chain(source).forEach { add(it.javaClass.name + (it.message?.let { message -> ": $message" } ?: "")) }
         }
+        return hide(cvsRoot, lines.joinToString("\n"))
+    }
+
+    /** The user-oriented text of the first error and how many more there are. */
+    fun summary(errors: List<VcsException>): String {
+        val first = errors.firstOrNull() ?: return ""
+        val more = errors.size - 1
+        return userOriented(first).message + if (more > 0) " ($more more error(s).)" else ""
+    }
+
+    /** [text] with the password of [cvsRoot] replaced wherever the root is quoted. */
+    private fun hide(cvsRoot: String?, text: String): String {
+        if (cvsRoot == null) return text
+        val at = cvsRoot.lastIndexOf('@')
+        val userStart = if (cvsRoot.startsWith(":")) cvsRoot.indexOf(':', 1) + 1 else 0
+        val colon = cvsRoot.indexOf(':', userStart)
+        if (colon < 0 || colon > at) return text
+        return text.replace(cvsRoot, cvsRoot.substring(0, colon) + ":***" + cvsRoot.substring(at))
     }
 
     /** The error and its causes, outermost first. */
