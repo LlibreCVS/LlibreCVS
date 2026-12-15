@@ -1,5 +1,6 @@
 package by.devlab.cvs.tagging
 
+import by.devlab.cvs.errors.CvsErrorPresenter
 import by.devlab.cvs.history.RepositoryTags
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import com.intellij.cvsSupport2.connections.CvsEnvironment
@@ -126,8 +127,8 @@ class ChangesetTagger(private val project: Project?) {
         executor.performActionSync(handler, CvsOperationExecutorCallback.EMPTY)
         val failure = when {
             !executor.hasNoErrors() -> executor.firstError.message ?: "${operation.name} failed"
-            // The handler skips the command without an error when the root is offline or the login fails.
-            !operation.executed -> "${operation.name} did not run: CVS root ${operation.root} is offline or the login failed"
+            // The handler skips the command without an error when the root is offline.
+            !operation.executed -> CvsErrorPresenter.OFFLINE
             else -> null
         }
         return Outcome(messages, errors, failure)
@@ -139,7 +140,6 @@ class ChangesetTagger(private val project: Project?) {
         var executed = false
 
         val name: String get() = operationName
-        val root: String get() = myEnvironment.cvsRootAsString
 
         final override fun createCommand(root: CvsRootProvider, environment: CvsExecutionEnvironment): Command {
             executed = true

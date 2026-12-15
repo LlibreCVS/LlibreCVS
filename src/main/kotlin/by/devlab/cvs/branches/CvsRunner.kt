@@ -1,5 +1,6 @@
 package by.devlab.cvs.branches
 
+import by.devlab.cvs.errors.CvsErrorPresenter
 import com.intellij.cvsSupport2.CvsVcs2
 import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutor
 import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutorCallback
@@ -39,14 +40,12 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Runs OpenCVS handlers for the branch actions without a CVS tab or error dialogs (design decision 14). */
 internal object CvsRunner {
 
-    /** The error of a run in which no CVS command started. */
-    const val DID_NOT_RUN = "CVS command did not run: the CVS root is offline or the login failed (CVS > Toggle Offline Mode)"
-
     /**
      * Runs [handler] synchronously on the calling thread (never the UI thread) and returns the first CVS error, or null
      * when it succeeded. Warnings (e.g. a merge conflict) and errors [ignored] accepts are not errors. A run in which no
-     * CVS command started is an error too: OpenCVS skips the command of an offline root, or after a failed login,
-     * without recording one. A cancelled run throws [ProcessCanceledException].
+     * CVS command started and no error was recorded is an error too: OpenCVS skips the command of an offline root
+     * without recording one (a failed login records its error). The errors are in their user-oriented form
+     * ([CvsErrorPresenter]); [ignored] sees the original text. A cancelled run throws [ProcessCanceledException].
      */
     fun run(
         project: Project,
@@ -76,8 +75,8 @@ internal object CvsRunner {
             perform()
         }
         if (executor.result.isCanceled) throw ProcessCanceledException()
-        val errors = executor.result.errors.filter { !it.isWarning && !ignored(it.message.orEmpty()) }
-        if (errors.isEmpty()) return if (started.get() == 0 && executor.result.errors.isEmpty()) DID_NOT_RUN else null
+        val errors = executor.result.errors.filter { !it.isWarning && !ignored(CvsErrorPresenter.originalText(it)) }
+        if (errors.isEmpty()) return if (started.get() == 0 && executor.result.errors.isEmpty()) CvsErrorPresenter.OFFLINE else null
         return errors.joinToString("; ") { error -> error.message?.takeIf { it.isNotBlank() } ?: error.toString() }
     }
 
