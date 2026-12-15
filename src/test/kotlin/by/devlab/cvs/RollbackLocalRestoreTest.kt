@@ -1,9 +1,14 @@
 package by.devlab.cvs
 
 import com.intellij.cvsSupport2.checkinProject.CvsRollbackEnvironment
+import by.devlab.cvs.branches.BranchFixtures
+import com.intellij.cvsSupport2.cvshandlers.CvsHandler
+import com.intellij.cvsSupport2.cvshandlers.FileSetToBeUpdated
 import com.intellij.cvsSupport2.errorHandling.CvsException
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.VcsException
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
@@ -22,6 +27,7 @@ import org.netbeans.lib.cvsclient.connection.AuthenticationException
 import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Capability cvs-operations, requirements "Rollback restores a modified file from Local History" and "A failed
@@ -115,28 +121,66 @@ class RollbackLocalRestoreTest {
         assertEquals("edited outside\n", TestData.text(file, Charsets.UTF_8))
     }
 
+
+    private val restoreFailedTitle = "Rollback could not get the files from the CVS server"
+
     @Test
     @DisplayName("Connection failure tells the user what to do")
     fun connectionFailureTellsTheUserWhatToDo() {
         val cause = AuthenticationException(
             "Timeout while trying to connect to host: cvs.example.org", SocketTimeoutException("Connect timed out"))
-        val text = CvsRollbackEnvironment.restoreFailureText(listOf(CvsException(cause, ":pserver:alice@cvs.example.org:/cvs")))
+        val notification = CvsRollbackEnvironment.restoreFailureNotification(
+            listOf(CvsException(cause, ":pserver:alice@cvs.example.org:/cvs")), {})
+        val text = notification.content
 
-        assertTrue("Timeout while trying to connect to host: cvs.example.org" in text, text)
-        assertTrue("Check the network or VPN" in text, text)
-        assertTrue("10 s" in text, text)
+        assertEquals(restoreFailedTitle, notification.title)
+        assertEquals(NotificationType.ERROR, notification.type)
+        for (part in listOf("cvs.example.org did not answer in time", "10 s", "Check the network or VPN",
+                            "The files not received stay as they were.")) {
+            assertTrue(part in text, "$part: $text")
+        }
         assertFalse("log" in text, text)
     }
 
     @Test
     @DisplayName("Other failure shows the server text")
     fun otherFailureShowsTheServerText() {
-        val text = CvsRollbackEnvironment.restoreFailureText(
-            listOf(VcsException("cvs update: no such tag"), VcsException("cvs [update aborted]: correct above errors first")))
+        // What the restore handler holds: a warning of a successful restore among the errors of two failed ones.
+        val handler = object : CvsHandler("Restore", FileSetToBeUpdated.EMPTY) {
+            init {
+                myErrorMessageProcessor.addError(VcsException("cvs update: warning: `X' was lost").setIsWarning(true))
+                myErrorMessageProcessor.addError(VcsException("cvs update: no such tag"))
+                myErrorMessageProcessor.addError(VcsException("cvs [update aborted]: correct above errors first"))
+            }
+
+            override fun login(project: Project?) = false
+            override fun isCanceled() = false
+            override fun getFilesToProcessCount() = 0
+        }
+
+        val text = CvsRollbackEnvironment.restoreFailureNotification(CvsRollbackEnvironment.restoreFailures(handler), {}).content
 
         assertTrue("cvs update: no such tag" in text, text)
         assertTrue("1 more" in text, text)
+        assertFalse("was lost" in text, text)
         assertFalse("Check the network" in text, text)
         assertFalse("log" in text, text)
+    }
+
+    @Test
+    @DisplayName("Failed restore offers Retry")
+    fun failedRestoreOffersRetry() {
+        val restores = AtomicInteger()
+        val notification = CvsRollbackEnvironment.restoreFailureNotification(
+            listOf(VcsException("cvs update: no such tag")), { restores.incrementAndGet() })
+
+        assertEquals(listOf("Retry", "Show Details"), notification.actions.map { it.templateText })
+
+        BranchFixtures.click(notification, "Retry")
+        assertEquals(1, restores.get())
+        assertTrue(notification.isExpired, "the notification stays open")
+
+        BranchFixtures.click(notification, "Retry")
+        assertEquals(1, restores.get(), "a second use of the same Retry started the restore again")
     }
 }
