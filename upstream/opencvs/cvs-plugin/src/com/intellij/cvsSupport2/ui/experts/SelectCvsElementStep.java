@@ -15,6 +15,8 @@
  */
 package com.intellij.cvsSupport2.ui.experts;
 
+import by.devlab.cvs.errors.CvsErrorDialogs;
+import by.devlab.cvs.errors.CvsErrorPresenter;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.config.CvsRootConfiguration;
 import com.intellij.cvsSupport2.connections.CvsRootException;
@@ -24,8 +26,8 @@ import com.intellij.cvsSupport2.cvsoperations.common.LoginPerformer;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.Ref;
+import com.intellij.openapi.vcs.VcsException;
 import org.intellij.lang.annotations.JdkConstants;
 import org.jetbrains.annotations.Nullable;
 
@@ -46,6 +48,8 @@ public class SelectCvsElementStep extends WizardStep {
   private final boolean myAllowRootSelection;
   private final boolean myShowModules;
   private final Ref<Boolean> myErrors = new Ref<>();
+  // LibreCVS upstream-patch: the error of the last login, which the step used to swallow.
+  private final Ref<VcsException> myLoginError = new Ref<>();
 
   public SelectCvsElementStep(String title, CvsWizard wizard,
                               Project project,
@@ -71,16 +75,39 @@ public class SelectCvsElementStep extends WizardStep {
 
   private boolean isLogged(final CvsRootConfiguration selectedConfiguration) {
     myErrors.set(null);
+    myLoginError.set(null);
     final LoginPerformer performer = new LoginPerformer(
       myProject, Collections.singletonList(selectedConfiguration),
-      e -> myErrors.set(Boolean.TRUE));
+      e -> {
+        myErrors.set(Boolean.TRUE);
+        myLoginError.set(e);
+      });
     try {
-      final boolean logged = performer.loginAll(false);
-      return logged && myErrors.isNull();
+      final boolean logged = performer.loginAll(false) && myErrors.isNull();
+      // LibreCVS upstream-patch: a failed login is shown; Next used to do nothing without a word.
+      if (!logged) reportLoginFailure(myLoginError.get());
+      return logged;
     } catch (CvsRootException e) {
-      Messages.showErrorDialog(e.getMessage(), CvsBundle.message("error.title.invalid.cvs.root"));
+      // LibreCVS upstream-patch: the user-oriented wording of the root failure instead of its raw message.
+      CvsErrorDialogs.show(myProject, CvsBundle.message("error.title.invalid.cvs.root"), CvsErrorPresenter.INSTANCE.text(e), e);
       return false;
     }
+  }
+
+  /**
+   * LibreCVS upstream-patch: shows the user-oriented text of a failed login in a "CVS Login" error dialog; a login
+   * without an error and a password prompt the user cancelled show nothing. Returns whether a dialog was shown.
+   */
+  public static boolean reportLoginFailure(@Nullable VcsException error) {
+    final String text = CvsErrorPresenter.INSTANCE.loginFailure(error);
+    if (text == null) return false;
+    CvsErrorDialogs.show(null, CvsErrorDialogs.LOGIN_TITLE, text, error);
+    return true;
+  }
+
+  /** LibreCVS upstream-patch: shows a failure of reading the repository tree in its user-oriented form. */
+  public static void showTreeError(VcsException e) {
+    CvsErrorDialogs.show(null, CvsBundle.message("error.title.cvs.error"), CvsErrorPresenter.INSTANCE.userOriented(e).getMessage(), e);
   }
 
   @Override
@@ -114,8 +141,7 @@ public class SelectCvsElementStep extends WizardStep {
   protected JComponent createComponent() {
     myCvsTree = new CvsTree(myProject, myAllowRootSelection, mySelectionMode, myShowModules, myShowFiles, e -> {
       myErrors.set(Boolean.TRUE);
-      ApplicationManager.getApplication().invokeLater(
-        () -> Messages.showErrorDialog(e.getMessage(), CvsBundle.message("error.title.cvs.error")), ModalityState.any());
+      ApplicationManager.getApplication().invokeLater(() -> showTreeError(e), ModalityState.any());
     });
     myCvsTree.init();
     myCvsTree.addSelectionObserver(new Observer() {

@@ -99,6 +99,10 @@ object CvsErrorPresenter {
     private fun localFileText(matched: Throwable): String = "Cannot read or write ${libraryText(matched)}. Close the " +
         "program that holds the file, check that it is not read-only, and repeat the operation."
 
+    /** What a wizard shows after a login that did not succeed: nothing for no error or a cancelled password prompt. */
+    fun loginFailure(error: VcsException?): String? =
+        if (error == null || classify(error) == Kind.LOGIN_CANCELLED) null else text(error)
+
     /** The error in its user-oriented form; a warning and an already rewritten error are returned as they are. */
     fun userOriented(error: VcsException): VcsException {
         if (error.isWarning || error is UserOriented) return error

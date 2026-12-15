@@ -10,6 +10,8 @@ import com.intellij.openapi.ui.Messages
  */
 object CvsErrorDialogs {
 
+    const val LOGIN_TITLE: String = "CVS Login"
+
     /** Opens the dialog with (project, text, title); tests replace it, since a title cannot be read from a `TestDialog`. */
     @Volatile
     internal var showDialog: (Project?, String, String) -> Unit =
