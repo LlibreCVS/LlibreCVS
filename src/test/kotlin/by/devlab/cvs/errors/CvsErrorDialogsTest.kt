@@ -1,5 +1,6 @@
 package by.devlab.cvs.errors
 
+import com.intellij.cvsSupport2.CvsUtil
 import com.intellij.cvsSupport2.config.ui.Cvs2SettingsEditPanel
 import com.intellij.cvsSupport2.connections.CvsRootException
 import com.intellij.cvsSupport2.errorHandling.CvsException
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test
 import org.netbeans.lib.cvsclient.connection.AuthenticationException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.nio.file.AccessDeniedException
 
 /**
  * Capability error-reporting, requirements "An unusable CVS root is named with the form to enter" and "Error dialogs
@@ -96,6 +98,15 @@ class CvsErrorDialogsTest {
         onEdt { SelectCvsElementStep.showTreeError(VcsException("cvs server: cannot find module `x'")) }
 
         assertEquals(listOf("CVS Error" to "The CVS server reported: cvs server: cannot find module `x'"), shown)
+    }
+
+    @Test
+    @DisplayName("Restore entry failure names the file")
+    fun restoreEntryFailureNamesTheFile() {
+        val text = CvsUtil.restoreEntryFailureText("Foo.java", AccessDeniedException("C:\\work\\mod\\CVS\\Entries"))
+
+        assertTrue(text.startsWith("The removal of Foo.java could not be undone. Cannot read or write"), text)
+        assertTrue("Entries" in text, text)
     }
 
     @Test
