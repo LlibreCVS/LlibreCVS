@@ -17,6 +17,7 @@ import com.intellij.cvsSupport2.application.CvsEntriesManager
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.cvsSupport2.cvsoperations.cvsLog.LogOperation
 import com.intellij.cvsSupport2.cvsoperations.cvsMessages.CvsMessagesAdapter
+import com.intellij.cvsSupport2.cvsstatuses.CvsRepositoryContentVerifier
 import com.intellij.vcsUtil.VcsUtil
 import com.intellij.openapi.progress.EmptyProgressIndicator
 import com.intellij.openapi.progress.ProcessCanceledException
@@ -222,6 +223,25 @@ class OfflineRootTest {
 
         val fresh = session.checkout("bob", "online-prune", session.newDirectory("online-prune-fresh"))
         assertFalse(Files.exists(fresh.resolve(TWO)), "two.txt is still in the repository")
+    }
+
+    @Test
+    @DisplayName("Verify on an offline root reports it as offline")
+    fun verifyOnAnOfflineRootReportsItAsOffline() {
+        val a = root("offline-verify", emptyList())
+        val paths = arrayOf(VcsUtil.getFilePath(BranchFixtures.virtualFile(a)))
+
+        val failure = offline(a) { CvsRepositoryContentVerifier.offlineFailure(paths) }
+
+        assertEquals(CvsErrorPresenter.OFFLINE + " The existing baseline was not changed.", failure?.message)
+    }
+
+    @Test
+    @DisplayName("Verify on online roots has no offline failure")
+    fun verifyOnOnlineRootsHasNoOfflineFailure() {
+        val a = root("online-verify", emptyList())
+
+        assertNull(CvsRepositoryContentVerifier.offlineFailure(arrayOf(VcsUtil.getFilePath(BranchFixtures.virtualFile(a)))))
     }
 
     /** The errors of the stock Update of [root], as the IDE receives them. */
