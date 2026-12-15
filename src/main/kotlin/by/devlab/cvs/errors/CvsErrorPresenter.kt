@@ -56,12 +56,12 @@ object CvsErrorPresenter {
     @JvmOverloads
     fun text(error: Throwable, cvsRoot: String? = (error as? CvsException)?.cvsRoot): String {
         val (kind, matched) = classified(chain(error), error)
-        if (matched is CvsRootException) return hide(matched.cvsRoot, badRootText(matched))
+        if (matched is CvsRootException) return hide(matched.cvsRoot ?: cvsRoot, badRootText(matched))
         val target = Target.of(cvsRoot)
         val server = if (target.host == null) "The CVS server" else "The CVS server ${target.host}"
         val toServer = if (target.host == null) "the CVS server" else "the CVS server ${target.host}"
         return hide(cvsRoot, when (kind) {
-            Kind.BAD_ROOT -> error("a root failure is worded above")
+            Kind.BAD_ROOT -> throw IllegalStateException("a root failure is worded above")
             Kind.TIMEOUT -> "$server did not answer in time (the plugin waits at most " +
                 "${ConnectionSettings.MAX_CONNECT_TIMEOUT_MILLIS / 1000} s for the connection). Check the network or " +
                 "VPN and repeat the operation."
@@ -106,6 +106,16 @@ object CvsErrorPresenter {
     /** What Test Connection of the CVS root settings shows for a failure, classified with the root being tested. */
     fun testConnectionFailure(error: Throwable, cvsRoot: String): String = text(error, cvsRoot)
 
+    /**
+     * What Test Connection shows when its test command failed after the login succeeded. The command wraps every
+     * failure in an `AuthenticationException`, which would word a server message as a refused login: the wrapped
+     * failure is presented instead.
+     */
+    fun testCommandFailure(error: Throwable, cvsRoot: String): String {
+        if (error !is AuthenticationException) return text(error, cvsRoot)
+        return text(error.cause ?: VcsException(error.message.orEmpty()), cvsRoot)
+    }
+
     /** What Test Connection shows when the password prompt for [cvsRoot] was cancelled. */
     fun loginCancelled(cvsRoot: String): String = text(CvsException(LOGIN_CANCELLED_MESSAGE, cvsRoot))
 
@@ -129,11 +139,15 @@ object CvsErrorPresenter {
         return (listOf(error.message) + original.messages.filter { it != error.message }).toTypedArray()
     }
 
-    /** The technical text behind an error: its original messages, the CVS root without a password, the cause chain. */
-    fun details(error: Throwable): String {
+    /**
+     * The technical text behind an error: its original messages, the CVS root without a password, the cause chain.
+     * [knownRoot] is the root of a failure that does not carry one.
+     */
+    @JvmOverloads
+    fun details(error: Throwable, knownRoot: String? = null): String {
         val source = (error as? UserOriented)?.original ?: error
         val badRoot = chain(source).firstNotNullOfOrNull { (it as? CvsRootException)?.cvsRoot }?.takeIf { it.isNotEmpty() }
-        val cvsRoot = (source as? CvsException)?.cvsRoot ?: badRoot
+        val cvsRoot = (source as? CvsException)?.cvsRoot ?: badRoot ?: knownRoot
         val lines = buildList {
             if (source is VcsException) addAll(source.messages) else add(ownText(source))
             if (cvsRoot != null) add("CVS root: $cvsRoot")

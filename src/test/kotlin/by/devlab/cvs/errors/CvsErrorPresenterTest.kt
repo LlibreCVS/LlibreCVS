@@ -353,6 +353,12 @@ class CvsErrorPresenterTest {
         assertEquals(expected, CvsErrorPresenter.testCommandFailure(AuthenticationException(serverError.message, null), root))
         val lost = CvsErrorPresenter.testCommandFailure(AuthenticationException("Connection reset", SocketException("Connection reset")), root)
         assertTrue(lost.startsWith("The connection to the CVS server cvs.example.org was lost"), lost)
+
+        // The logged details hide the password of the tested root, which such a failure does not carry itself.
+        val withPassword = ":pserver:alice:secret@cvs.example.org:/cvs"
+        val details = CvsErrorPresenter.details(AuthenticationException("Cannot open $withPassword", null), withPassword)
+        assertTrue("CVS root: :pserver:alice:***@cvs.example.org:/cvs" in details, details)
+        assertFalse("secret" in details, details)
     }
 
     private val form = ":pserver:user@host:/path/to/repository"

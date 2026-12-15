@@ -73,13 +73,13 @@ object CvsErrorNotifier {
         type: NotificationType = NotificationType.ERROR,
         retry: (() -> Unit)? = null,
     ): Notification {
-        return notification(title, text, details, type, retry).also { notify(project, it, details) }
+        logDetails(title, text, details)
+        return notification(title, text, details, type, retry).also { it.notify(project) }
     }
 
-    /** Shows a [notification] built by [notification] in [project] and writes [details] to the IDE log. */
-    fun notify(project: Project?, notification: Notification, details: String?) {
-        if (details != null) LOG.warn("${notification.title}: ${StringUtil.unescapeXmlEntities(notification.content)}\n$details")
-        notification.notify(project)
+    /** Writes [details] of a failure shown as [text] to the IDE log. */
+    fun logDetails(title: String, text: String, details: String?) {
+        if (details != null) LOG.warn("$title: $text\n$details")
     }
 
     private val LOG = logger<CvsErrorNotifier>()

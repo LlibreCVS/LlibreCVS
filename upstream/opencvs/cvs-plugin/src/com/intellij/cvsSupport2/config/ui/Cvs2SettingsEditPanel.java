@@ -229,7 +229,10 @@ public class Cvs2SettingsEditPanel {
       throw e;
     }
     catch (final Exception e) {
-      showConnectionFailure(component, e, cvsRoot);
+      // The login succeeded: the failure of the test command is worded as what it is, not as a refused login.
+      final String text = CvsErrorPresenter.INSTANCE.testCommandFailure(e, cvsRoot);
+      CvsErrorDialogs.log(CvsBundle.message("operation.name.test.connection"), text, e, cvsRoot);
+      showConnectionFailedMessage(component, text);
     }
   }
 
@@ -245,7 +248,7 @@ public class Cvs2SettingsEditPanel {
 
   private static void showConnectionFailure(Component component, Exception e, String cvsRoot) {
     final String text = connectionFailureText(null, e, cvsRoot);
-    CvsErrorDialogs.log(CvsBundle.message("operation.name.test.connection"), text, e);
+    CvsErrorDialogs.log(CvsBundle.message("operation.name.test.connection"), text, e, cvsRoot);
     showConnectionFailedMessage(component, text);
   }
 

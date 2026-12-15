@@ -27,8 +27,9 @@ object CvsErrorDialogs {
 
     /** Writes the details of [error] to the IDE log, for a caller that shows [text] in a dialog of its own. */
     @JvmStatic
-    fun log(title: String, text: String, error: Throwable) {
-        LOG.warn("$title: $text\n${CvsErrorPresenter.details(error)}")
+    @JvmOverloads
+    fun log(title: String, text: String, error: Throwable, cvsRoot: String? = null) {
+        LOG.warn("$title: $text\n${CvsErrorPresenter.details(error, cvsRoot)}")
     }
 
     private val LOG = logger<CvsErrorDialogs>()

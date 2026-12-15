@@ -23,14 +23,16 @@ object DamagedEntries {
     @JvmStatic
     fun report(directory: File, relativePath: String, content: String) {
         val key = directory.absolutePath
+        val text = text(key, relativePath)
         var raised: Notification? = null
         open.compute(key) { _, shown ->
             if (shown != null && !shown.isExpired) shown
-            else CvsErrorNotifier.notification(TITLE, text(key, relativePath), details = content).also { raised = it }
+            else CvsErrorNotifier.notification(TITLE, text, details = content).also { raised = it }
         }
         val notification = raised ?: return
         notification.whenExpired { open.remove(key, notification) }
-        CvsErrorNotifier.notify(null, notification, content)
+        CvsErrorNotifier.logDetails(TITLE, text, content)
+        notification.notify(null)
     }
 
     internal fun openCount(): Int = open.size
