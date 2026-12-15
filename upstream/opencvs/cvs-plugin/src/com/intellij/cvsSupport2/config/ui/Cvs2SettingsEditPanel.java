@@ -15,6 +15,8 @@
  */
 package com.intellij.cvsSupport2.config.ui;
 
+import by.devlab.cvs.errors.CvsErrorDialogs;
+import by.devlab.cvs.errors.CvsErrorPresenter;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration;
 import com.intellij.cvsSupport2.config.CvsRootConfiguration;
@@ -194,6 +196,8 @@ public class Cvs2SettingsEditPanel {
 
   private static void testConnection(final CvsRootConfiguration configuration, final Component component, Project project) {
     final CvsLoginWorker loginWorker = configuration.getLoginWorker(project);
+    // LibreCVS upstream-patch: the failures below show the error presenter's wording instead of raw exception text.
+    final String cvsRoot = configuration.getCvsRootAsString();
     final Ref<Boolean> success = new Ref<>();
     ProgressManager.getInstance().run(new Task.Modal(project, CvsBundle.message("message.connecting.to.cvs.server"), false) {
       @Override
@@ -202,17 +206,15 @@ public class Cvs2SettingsEditPanel {
                                              CvsApplicationLevelConfiguration.getInstance().TIMEOUT));
         try {
           final ThreeState result = LoginPerformer.checkLoginWorker(loginWorker, true);
-          if (ThreeState.NO == result) {
-            showConnectionFailedMessage(component, CvsBundle.message("test.connection.login.failed.text"));
-          } else if (ThreeState.UNSURE == result) {
-            showConnectionFailedMessage(component, CvsBundle.message("error.message.authentication.canceled"));
+          if (ThreeState.NO == result || ThreeState.UNSURE == result) {
+            showConnectionFailedMessage(component, connectionFailureText(result, null, cvsRoot));
           } else {
             success.set(Boolean.TRUE);
           }
         }
         catch (ProcessCanceledException ignore) {}
         catch (final Exception e) {
-          showConnectionFailedMessage(component, e.getLocalizedMessage());
+          showConnectionFailure(component, e, cvsRoot);
         }
       }
     });
@@ -222,9 +224,29 @@ public class Cvs2SettingsEditPanel {
       showSuccessfulConnectionMessage(component);
     }
     catch (ProcessCanceledException ignore) {}
-    catch (final Exception e) {
-      showConnectionFailedMessage(component, e.getLocalizedMessage());
+    catch (CvsRootException e) {
+      // LibreCVS upstream-patch: an invalid root gets its own "Invalid CVS Root" dialog from the caller.
+      throw e;
     }
+    catch (final Exception e) {
+      showConnectionFailure(component, e, cvsRoot);
+    }
+  }
+
+  /**
+   * LibreCVS upstream-patch: what Test Connection shows when it fails: the user-oriented text of the exception,
+   * the cancelled-login text when the password prompt was cancelled (UNSURE), else "Login failed".
+   */
+  public static String connectionFailureText(@Nullable ThreeState result, @Nullable Exception e, String cvsRoot) {
+    if (e != null) return CvsErrorPresenter.INSTANCE.testConnectionFailure(e, cvsRoot);
+    if (ThreeState.UNSURE == result) return CvsErrorPresenter.INSTANCE.loginCancelled(cvsRoot);
+    return CvsBundle.message("test.connection.login.failed.text");
+  }
+
+  private static void showConnectionFailure(Component component, Exception e, String cvsRoot) {
+    final String text = connectionFailureText(null, e, cvsRoot);
+    CvsErrorDialogs.log(CvsBundle.message("operation.name.test.connection"), text, e);
+    showConnectionFailedMessage(component, text);
   }
 
   private static void showConnectionFailedMessage(final Component parent, final String message) {

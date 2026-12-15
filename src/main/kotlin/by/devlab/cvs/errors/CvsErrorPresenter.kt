@@ -103,6 +103,12 @@ object CvsErrorPresenter {
     fun loginFailure(error: VcsException?): String? =
         if (error == null || classify(error) == Kind.LOGIN_CANCELLED) null else text(error)
 
+    /** What Test Connection of the CVS root settings shows for a failure, classified with the root being tested. */
+    fun testConnectionFailure(error: Throwable, cvsRoot: String): String = text(error, cvsRoot)
+
+    /** What Test Connection shows when the password prompt for [cvsRoot] was cancelled. */
+    fun loginCancelled(cvsRoot: String): String = text(CvsException(LOGIN_CANCELLED_MESSAGE, cvsRoot))
+
     /** The error in its user-oriented form; a warning and an already rewritten error are returned as they are. */
     fun userOriented(error: VcsException): VcsException {
         if (error.isWarning || error is UserOriented) return error
