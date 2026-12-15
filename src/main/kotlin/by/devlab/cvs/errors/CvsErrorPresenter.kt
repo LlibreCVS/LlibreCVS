@@ -136,7 +136,9 @@ object CvsErrorPresenter {
     /** The lines of the error tab: the user-oriented text first, the technical text after it when it differs. */
     fun treeLines(error: VcsException): Array<String> {
         val original = (error as? UserOriented)?.original ?: return error.messages
-        return (listOf(error.message) + original.messages.filter { it != error.message }).toTypedArray()
+        val cvsRoot = rootOf(original)
+        val technical = original.messages.map { hide(cvsRoot, it) }
+        return (listOf(error.message) + technical.filter { it != error.message }).toTypedArray()
     }
 
     /**
@@ -146,7 +148,7 @@ object CvsErrorPresenter {
     @JvmOverloads
     fun details(error: Throwable, knownRoot: String? = null): String {
         val source = (error as? UserOriented)?.original ?: error
-        val badRoot = chain(source).firstNotNullOfOrNull { (it as? CvsRootException)?.cvsRoot }?.takeIf { it.isNotEmpty() }
+        val badRoot = badRootOf(source)
         val cvsRoot = (source as? CvsException)?.cvsRoot ?: badRoot ?: knownRoot
         val lines = buildList {
             if (source is VcsException) addAll(source.messages) else add(ownText(source))
@@ -155,6 +157,13 @@ object CvsErrorPresenter {
         }
         return hide(badRoot, hide(cvsRoot, lines.joinToString("\n")))
     }
+
+    /** The root a root failure in the cause chain of [error] carries. */
+    private fun badRootOf(error: Throwable): String? =
+        chain(error).firstNotNullOfOrNull { (it as? CvsRootException)?.cvsRoot }?.takeIf { it.isNotEmpty() }
+
+    /** The CVS root [error] carries, its own or that of a root failure in its cause chain. */
+    private fun rootOf(error: Throwable): String? = (error as? CvsException)?.cvsRoot ?: badRootOf(error)
 
     /** The user-oriented text of the first error and how many more there are. */
     fun summary(errors: List<VcsException>): String {
@@ -178,17 +187,93 @@ object CvsErrorPresenter {
         }
     }
 
-    /** [text] with the password of [cvsRoot] replaced wherever the root is quoted. */
+    /** [cvsRoot] with its password replaced by `***`, for a log line or a message. */
+    @JvmStatic
+    fun rootWithoutPassword(cvsRoot: String): String = masked(cvsRoot, secrets(cvsRoot))
+
+    /**
+     * [text] with the password of [cvsRoot] replaced wherever the root, or only its part with the password, is quoted.
+     */
     private fun hide(cvsRoot: String?, text: String): String {
         if (cvsRoot == null) return text
-        val userStart = if (cvsRoot.startsWith(":")) cvsRoot.indexOf(':', 1) + 1 else 0
-        // The password stands before the path: an @ in the path is not its end.
-        val pathStart = cvsRoot.indexOf('/', userStart).let { if (it < 0) cvsRoot.length else it }
-        val at = cvsRoot.lastIndexOf('@', pathStart)
-        val colon = cvsRoot.indexOf(':', userStart)
-        if (colon < 0 || colon > at) return text
-        return text.replace(cvsRoot, cvsRoot.substring(0, colon) + ":***" + cvsRoot.substring(at))
+        val secrets = secrets(cvsRoot)
+        if (secrets.isEmpty()) return text
+        val masked = masked(cvsRoot, secrets)
+        var result = text.replace(cvsRoot, masked)
+        if (cvsRoot.trim() != cvsRoot) result = result.replace(cvsRoot.trim(), masked.trim())
+        for (secret in secrets) {
+            if (secret.end == secret.start) continue
+            result = result.replace(
+                cvsRoot.substring(secret.quoteStart, secret.quoteEnd),
+                cvsRoot.substring(secret.quoteStart, secret.start) + MASK + cvsRoot.substring(secret.end, secret.quoteEnd),
+            )
+        }
+        return result
     }
+
+    private fun masked(cvsRoot: String, secrets: List<Secret>): String =
+        secrets.foldRight(cvsRoot) { secret, root -> root.replaceRange(secret.start, secret.end, MASK) }
+
+    /**
+     * Where the passwords of [cvsRoot] stand, in order: the `password=` method parameters and the password after the
+     * user. A password may hold any character, so its end is ambiguous: the latest possible end is taken, which hides
+     * more of the root rather than less.
+     */
+    private fun secrets(cvsRoot: String): List<Secret> {
+        val secrets = ArrayList<Secret>()
+        val begin = cvsRoot.indexOfFirst { !it.isWhitespace() }
+        if (begin < 0) return secrets
+        var userStart = begin
+        if (cvsRoot[begin] == ':') {
+            val methodEnd = cvsRoot.indexOf(':', begin + 1)
+            if (methodEnd < 0) return secrets
+            val method = cvsRoot.substring(begin + 1, methodEnd)
+            if (method.substringBefore(';') in LOCAL_METHODS) return secrets
+            userStart = methodEnd + 1
+            if (';' in method) {
+                for (parameter in PASSWORD_PARAMETER.findAll(cvsRoot, begin)) {
+                    val start = parameter.range.last + 1
+                    if (start < userStart && secrets.isNotEmpty()) continue
+                    val end = NEXT_PARAMETER.find(cvsRoot, start)?.range?.first ?: lastColon(cvsRoot, start)
+                    secrets.add(Secret(parameter.range.first + 1, start, end, end))
+                    userStart = maxOf(userStart, end)
+                }
+                // The parameters end at a colon: the user cannot start inside a hidden parameter.
+                if (secrets.isNotEmpty() && userStart < cvsRoot.length && cvsRoot[userStart] == ':') userStart++
+            }
+        } else if (DRIVE_PATH.matchesAt(cvsRoot, begin)) {
+            return secrets
+        }
+        val colon = cvsRoot.indexOf(':', userStart)
+        val firstAt = cvsRoot.indexOf('@', userStart)
+        // user@host:/path has its first colon after the @: there is no password.
+        if (colon < 0 || firstAt < colon) return secrets
+        // An @ in the path separates nothing, unless a host could follow it: then it may still belong to the password.
+        val at = HOST_SEPARATOR.findAll(cvsRoot, colon).lastOrNull()?.range?.first ?: cvsRoot.lastIndexOf('@')
+        secrets.add(Secret(userStart, colon + 1, at, at + 1))
+        return secrets
+    }
+
+    /** The last colon of [cvsRoot] from [from] that is not the colon of a Windows drive; the end without one. */
+    private fun lastColon(cvsRoot: String, from: Int): Int {
+        var colon = cvsRoot.lastIndexOf(':')
+        if (colon >= from + 2 && cvsRoot[colon - 2] == ':' && cvsRoot[colon - 1].isLetter()) colon -= 2
+        return if (colon < from) cvsRoot.length else colon
+    }
+
+    /**
+     * A password of a root: it stands at [start] until [end]; a text that quotes the root from [quoteStart] to
+     * [quoteEnd] (the user and the @, or the parameter name) quotes the password too.
+     */
+    private data class Secret(val quoteStart: Int, val start: Int, val end: Int, val quoteEnd: Int)
+
+    private const val MASK = "***"
+    private val LOCAL_METHODS = setOf("local", "fork")
+    private val DRIVE_PATH = Regex("""[A-Za-z]:[/\\]""")
+    private val HOST_SEPARATOR = Regex("""@[A-Za-z0-9._-]+[:/]""")
+    private val PASSWORD_PARAMETER = Regex(""";(proxy)?password=""")
+    private val NEXT_PARAMETER =
+        Regex(""";(username|password|hostname|port|proxy|proxyport|proxyuser|proxypassword|tunnel)=""")
 
     /** The error and its causes, outermost first. */
     private fun chain(error: Throwable): List<Throwable> =

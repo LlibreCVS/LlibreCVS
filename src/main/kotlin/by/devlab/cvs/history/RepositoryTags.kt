@@ -114,8 +114,13 @@ class RepositoryTags(private val project: Project) : Disposable {
     } catch (e: ProcessCanceledException) {
         throw e
     } catch (e: Throwable) {
-        LOG.warn("Could not read the tags of $module from ${environment.cvsRootAsString}", e)
-        onFailure(CvsRunner.Failure(CvsErrorPresenter.text(e), CvsErrorPresenter.details(e)))
+        val cvsRoot = environment.cvsRootAsString
+        val shownRoot = CvsErrorPresenter.rootWithoutPassword(cvsRoot)
+        val details = CvsErrorPresenter.details(e, cvsRoot)
+        // The messages of the failure may quote a password of the root: then the details stand in for the stack trace.
+        if (shownRoot == cvsRoot) LOG.warn("Could not read the tags of $module from $shownRoot", e)
+        else LOG.warn("Could not read the tags of $module from $shownRoot\n$details")
+        onFailure(CvsRunner.Failure(CvsErrorPresenter.text(e), details))
         false
     }
 
@@ -139,7 +144,8 @@ class RepositoryTags(private val project: Project) : Disposable {
             if (CANNOT_FIND.matches(message.trim())) missing += message.trim()
         }) ?: missing.firstOrNull()?.let { CvsRunner.Failure(CvsErrorPresenter.text(VcsException(it)), it) }
         if (failure != null) {
-            LOG.warn("Could not read the tags of $module from ${environment.cvsRootAsString}: ${failure.text}")
+            val shownRoot = CvsErrorPresenter.rootWithoutPassword(environment.cvsRootAsString)
+            LOG.warn("Could not read the tags of $module from $shownRoot: ${failure.text}")
             onFailure(failure)
             return false
         }

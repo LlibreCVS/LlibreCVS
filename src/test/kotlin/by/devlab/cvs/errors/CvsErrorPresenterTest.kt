@@ -444,4 +444,94 @@ class CvsErrorPresenterTest {
             CvsErrorPresenter.text(CvsRootException("Something else")),
         )
     }
+
+    @Test
+    @DisplayName("Password with a slash, an at sign or a colon is hidden")
+    fun passwordWithASlashAnAtSignOrAColonIsHidden() {
+        for (password in listOf("se/cret", "se@cret", "se:cret", "s/e@c:r/et", "/secret")) {
+            val withPassword = ":pserver:alice:$password@cvs.example.org:2401/cvs"
+            val error = CvsException(
+                AuthenticationException("Timeout while connecting to $withPassword", SocketTimeoutException("Connect timed out")),
+                withPassword,
+            )
+
+            val text = CvsErrorPresenter.text(error)
+            val details = CvsErrorPresenter.details(CvsErrorPresenter.userOriented(error))
+
+            assertFalse("cret" in text, "$password: $text")
+            assertTrue("CVS root: :pserver:alice:***@cvs.example.org:2401/cvs" in details, "$password: $details")
+            assertFalse("cret" in details, "$password: $details")
+        }
+    }
+
+    @Test
+    @DisplayName("Password is hidden in the other root forms")
+    fun passwordIsHiddenInTheOtherRootForms() {
+        val roots = listOf(
+            ":ext:alice:se/cret@cvs.example.org:/cvs",
+            ":ssh:alice:se/cret@cvs.example.org:/cvs",
+            "alice:se/cret@cvs.example.org:/cvs",
+            ":pserver;username=alice;password=se/cr:et;hostname=cvs.example.org:/cvs",
+            ":pservr:alice:se/cret@cvs.example.org",
+        )
+        for (cvsRoot in roots) {
+            val details = CvsErrorPresenter.details(CvsException(SocketTimeoutException("No answer from $cvsRoot"), cvsRoot))
+
+            assertFalse("cret" in details, details)
+            assertFalse("cr:et" in details, details)
+            assertTrue("***" in details, details)
+        }
+    }
+
+    @Test
+    @DisplayName("Root without a password stays whole")
+    fun rootWithoutAPasswordStaysWhole() {
+        val roots = listOf(
+            ":pserver:alice@cvs.example.org:/cvs",
+            ":pserver:alice@cvs.example.org:2401/cvs/my@repo",
+            ":pserver:cvs.example.org:/cvs",
+            ":ext:alice@cvs.example.org:/cvs",
+            ":local:C:/repo/my@repo/x",
+            "C:/repo/my@repo/x",
+        )
+        for (cvsRoot in roots) {
+            val details = CvsErrorPresenter.details(CvsException(SocketTimeoutException("Read timed out"), cvsRoot))
+
+            assertTrue("CVS root: $cvsRoot\n" in details, details)
+        }
+    }
+
+    @Test
+    @DisplayName("Password quoted without the whole root is hidden")
+    fun passwordQuotedWithoutTheWholeRootIsHidden() {
+        val withPassword = ":pserver:alice:se/cret@cvs.example.org:/cvs"
+        val error = CvsException(IllegalStateException("Cannot open alice:se/cret@cvs.example.org"), withPassword)
+        val shown = CvsErrorPresenter.userOriented(error)
+
+        val all = listOf(CvsErrorPresenter.text(error), CvsErrorPresenter.details(shown)) + CvsErrorPresenter.treeLines(shown)
+
+        all.forEach { assertFalse("cret" in it, it) }
+        assertEquals("Cannot open alice:***@cvs.example.org", CvsErrorPresenter.text(error))
+    }
+
+    @Test
+    @DisplayName("Error tab lines hide the password")
+    fun errorTabLinesHideThePassword() {
+        val withPassword = ":pserver:alice:se/cret@cvs.example.org:/cvs"
+        val error = loginFailure("Timeout while connecting to $withPassword", SocketTimeoutException("Connect timed out"), withPassword)
+
+        val lines = CvsErrorPresenter.treeLines(CvsErrorPresenter.userOriented(error))
+
+        assertEquals("Timeout while connecting to :pserver:alice:***@cvs.example.org:/cvs", lines[1])
+    }
+
+    @Test
+    @DisplayName("Tag loading log line hides the password")
+    fun tagLoadingLogLineHidesThePassword() {
+        assertEquals(
+            ":pserver:alice:***@cvs.example.org:/cvs",
+            CvsErrorPresenter.rootWithoutPassword(":pserver:alice:se/cret@cvs.example.org:/cvs"),
+        )
+        assertEquals(root, CvsErrorPresenter.rootWithoutPassword(root))
+    }
 }
