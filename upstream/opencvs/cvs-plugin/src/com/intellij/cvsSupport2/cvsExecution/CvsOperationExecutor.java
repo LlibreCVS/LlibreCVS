@@ -15,6 +15,7 @@
  */
 package com.intellij.cvsSupport2.cvsExecution;
 
+import by.devlab.cvs.errors.CvsErrorPresenter;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.CvsResultEx;
 import com.intellij.cvsSupport2.config.CvsConfiguration;
@@ -89,10 +90,13 @@ public class CvsOperationExecutor {
     final Runnable finish = () -> {
       if (!finishInvoked.compareAndSet(false, true)) return;
       try {
-        myResult.addAllErrors(handler.getErrorsExceptAborted());
+        // LibreCVS upstream-patch: every error of the command is rewritten into its user-oriented form here, so the
+        // result, the "CVS Error" dialog and the error tab all show it (CvsErrorPresenter).
+        final List<VcsException> errors = CvsErrorPresenter.INSTANCE.userOriented(handler.getErrorsExceptAborted());
+        myResult.addAllErrors(errors);
         handler.finish();
         if (myProject == null || !myProject.isDisposed()) {
-          showErrors(handler, tabbedWindow);
+          showErrors(handler, tabbedWindow, errors);
         }
       }
       finally {
@@ -229,8 +233,7 @@ public class CvsOperationExecutor {
     return ProgressManager.getInstance().getProgressIndicator() != null;
   }
 
-  protected void showErrors(final CvsHandler handler, final CvsTabbedWindow tabbedWindow) {
-    final List<VcsException> errors = handler.getErrorsExceptAborted();
+  protected void showErrors(final CvsHandler handler, final CvsTabbedWindow tabbedWindow, final List<VcsException> errors) {
     if (!myShowErrors || myIsQuietOperation) return;
     if (tabbedWindow == null) {
       if (errors.isEmpty()) return;
@@ -249,10 +252,10 @@ public class CvsOperationExecutor {
       for (final VcsException exception : errors) {
         final String groupName = DateFormatUtil.formatDateTime(System.currentTimeMillis()) + ' ' + handler.getTitle();
         if (exception.isWarning()) {
-          errorTreeView.addMessage(MessageCategory.WARNING, exception.getMessages(), groupName, NonNavigatable.INSTANCE,
+          errorTreeView.addMessage(MessageCategory.WARNING, CvsErrorPresenter.INSTANCE.treeLines(exception), groupName, NonNavigatable.INSTANCE,
                                    null, null, exception);
         } else {
-          errorTreeView.addMessage(MessageCategory.ERROR, exception.getMessages(), groupName, NonNavigatable.INSTANCE,
+          errorTreeView.addMessage(MessageCategory.ERROR, CvsErrorPresenter.INSTANCE.treeLines(exception), groupName, NonNavigatable.INSTANCE,
                                    null, null, exception);
         }
       }
