@@ -383,6 +383,30 @@ class OfflineRootTest {
         assertEquals(emptyList<String>(), dialogs)
     }
 
+    @Test
+    @DisplayName("History on an offline root reports it as offline")
+    fun historyOnAnOfflineRootReportsItAsOffline() {
+        val a = root("offline-history", emptyList())
+        val provider = checkNotNull(CvsVcs2.getInstance(project.get()).vcsHistoryProvider)
+
+        val (failure, dialogs) = withDialogs {
+            offline(a) { assertThrows(VcsException::class.java) { provider.createSessionFor(path(a.resolve(ONE))) } }
+        }
+
+        assertEquals(CvsErrorPresenter.OFFLINE, failure.message)
+        assertEquals(emptyList<String>(), dialogs)
+    }
+
+    @Test
+    @DisplayName("History on an online root lists the revisions")
+    fun historyOnAnOnlineRootListsTheRevisions() {
+        val a = root("online-history", emptyList())
+
+        val revisions = session.history(project.get(), a.resolve(ONE))
+
+        assertEquals(setOf("1.1", "1.1.1.1"), revisions.map { it.number }.toSet())
+    }
+
     /** The stock Create Tag command for [ONE] of [root]. */
     private fun tagHandler(root: Path, tag: String): CvsHandler =
         CommandCvsHandler.createTagHandler(arrayOf(path(root.resolve(ONE))), tag, false, false, false, project.get())
