@@ -3,7 +3,23 @@ package by.devlab.cvs.branches
 import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures.refreshed
+import by.devlab.cvs.errors.CvsErrorDialogs
 import by.devlab.cvs.errors.CvsErrorPresenter
+import by.devlab.cvs.errors.OfflineRoots
+import com.intellij.cvsSupport2.CvsStatusEnvironment
+import com.intellij.cvsSupport2.CvsVcs2
+import com.intellij.cvsSupport2.checkinProject.CvsRollbackEnvironment
+import com.intellij.cvsSupport2.config.CvsConfiguration
+import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutor
+import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutorCallback
+import com.intellij.cvsSupport2.cvshandlers.CvsHandler
+import com.intellij.cvsSupport2.cvsoperations.cvsTagOrBranch.TagsHelper
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.cvsIntegration.CvsResult
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
+import com.intellij.openapi.vcs.FilePath
 import com.intellij.cvsSupport2.CvsUpdateEnvironment
 import com.intellij.cvsSupport2.checkinProject.CvsCheckinEnvironment
 import com.intellij.cvsSupport2.errorHandling.CvsException
@@ -243,6 +259,154 @@ class OfflineRootTest {
 
         assertNull(CvsRepositoryContentVerifier.offlineFailure(arrayOf(VcsUtil.getFilePath(BranchFixtures.virtualFile(a)))))
     }
+
+    @Test
+    @DisplayName("Create Tag on an offline root reports it as offline")
+    fun createTagOnAnOfflineRootReportsItAsOffline() {
+        val a = root("offline-tag", emptyList())
+
+        val (result, _) = withDialogs { offline(a) { run(tagHandler(a, "T_OFFLINE")) } }
+
+        assertEquals(listOf(CvsErrorPresenter.OFFLINE), result.errors.map { it.message })
+        assertEquals(rootOf(a), (result.errors.single() as CvsException).cvsRoot)
+        assertNull(session.tagOf("offline-tag/$ONE", "T_OFFLINE"))
+    }
+
+    @Test
+    @DisplayName("Check Status on an offline root reports it as offline")
+    fun checkStatusOnAnOfflineRootReportsItAsOffline() {
+        val a = root("offline-status", emptyList())
+
+        val errors = offline(a) {
+            CvsStatusEnvironment(project.get()).updateDirectories(
+                arrayOf(path(a)), UpdatedFiles.create(), EmptyProgressIndicator(), Ref(),
+            ).exceptions
+        }
+
+        assertEquals(listOf(CvsErrorPresenter.OFFLINE), errors.map { it.message })
+    }
+
+    @Test
+    @DisplayName("Command on an online root reports no offline error")
+    fun commandOnAnOnlineRootReportsNoOfflineError() {
+        val a = root("online-tag", emptyList())
+
+        val (result, _) = withDialogs { run(tagHandler(a, "T_ONLINE")) }
+
+        assertEquals(emptyList<String>(), result.errors.map { it.message })
+        assertEquals("1.1.1.1", session.tagOf("online-tag/$ONE", "T_ONLINE"))
+    }
+
+    @Test
+    @DisplayName("Login that reported an error gets no offline error")
+    fun loginThatReportedAnErrorGetsNoOfflineError() {
+        val a = root("offline-login", emptyList())
+        val settings = CvsEntriesManager.getInstance().getCvsConnectionSettingsFor(BranchFixtures.virtualFile(a))
+
+        val (afterAnError, afterNone) = offline(a) {
+            OfflineRoots.notStarted(listOf(settings), listOf(VcsException("x"))) to
+                OfflineRoots.notStarted(listOf(settings), emptyList())
+        }
+
+        assertNull(afterAnError)
+        assertEquals(CvsErrorPresenter.OFFLINE, afterNone?.message)
+        assertEquals(rootOf(a), afterNone?.cvsRoot)
+    }
+
+    @Test
+    @DisplayName("Annotate on an offline root reports it as offline")
+    fun annotateOnAnOfflineRootReportsItAsOffline() {
+        val a = root("offline-annotate", emptyList())
+
+        val (failure, _) = withDialogs {
+            offline(a) { assertThrows(VcsException::class.java) { session.annotate(project.get(), a.resolve(ONE)) } }
+        }
+
+        assertEquals(CvsErrorPresenter.OFFLINE, failure.message)
+    }
+
+    @Test
+    @DisplayName("Tag chooser on an offline root reports it as offline")
+    fun tagChooserOnAnOfflineRootReportsItAsOffline() {
+        val a = root("offline-chooser", listOf("BR_FIX"))
+        val chooserDialogs = mutableListOf<Pair<String, String>>()
+        val defaultDialog = CvsErrorDialogs.showDialog
+        CvsErrorDialogs.showDialog = { _, text, title -> chooserDialogs += title to text }
+
+        val (_, otherDialogs) = try {
+            withDialogs {
+                offline(a) {
+                    ApplicationManager.getApplication().invokeAndWait { TagsHelper.chooseBranch(listOf(path(a)), project.get()) }
+                }
+            }
+        } finally {
+            CvsErrorDialogs.showDialog = defaultDialog
+        }
+
+        assertEquals(listOf("Select Tag" to "Cannot load tags: " + CvsErrorPresenter.OFFLINE), chooserDialogs)
+        assertEquals(emptyList<String>(), otherDialogs)
+    }
+
+    @Test
+    @DisplayName("Revision content on an offline root reports it as offline")
+    fun revisionContentOnAnOfflineRootReportsItAsOffline() {
+        val a = root("offline-content", emptyList())
+        val provider = checkNotNull(CvsVcs2.getInstance(project.get()).vcsHistoryProvider)
+        val revision = provider.createSessionFor(path(a.resolve(ONE)))!!.revisionList.first()
+
+        val (failure, _) = withDialogs { offline(a) { assertThrows(VcsException::class.java) { revision.loadContent() } } }
+
+        assertEquals(CvsErrorPresenter.OFFLINE, failure.message)
+    }
+
+    @Test
+    @DisplayName("Rollback restore on an offline root is a failure")
+    fun rollbackRestoreOnAnOfflineRootIsAFailure() {
+        val a = root("offline-restore", emptyList())
+        val handler = CommandCvsHandler.createRestoreFilesHandler(
+            arrayOf(path(a.resolve(ONE))), CvsConfiguration.getInstance(project.get()),
+        )
+
+        offline(a) { run(handler, quiet = true) }
+
+        assertEquals(listOf(CvsErrorPresenter.OFFLINE), CvsRollbackEnvironment.restoreFailures(handler).map { it.message })
+    }
+
+    @Test
+    @DisplayName("Quiet command on an offline root shows no dialog")
+    fun quietCommandOnAnOfflineRootShowsNoDialog() {
+        val a = root("offline-quiet", emptyList())
+
+        val (result, dialogs) = withDialogs { offline(a) { run(tagHandler(a, "T_QUIET"), quiet = true) } }
+
+        assertEquals(listOf(CvsErrorPresenter.OFFLINE), result.errors.map { it.message })
+        assertEquals(emptyList<String>(), dialogs)
+    }
+
+    /** The stock Create Tag command for [ONE] of [root]. */
+    private fun tagHandler(root: Path, tag: String): CvsHandler =
+        CommandCvsHandler.createTagHandler(arrayOf(path(root.resolve(ONE))), tag, false, false, false, project.get())
+
+    /** Runs [handler] the way a stock action does (or a background one, when [quiet]) and gives its result. */
+    private fun run(handler: CvsHandler, quiet: Boolean = false): CvsResult {
+        val executor = CvsOperationExecutor(project.get())
+        executor.setIsQuietOperation(quiet)
+        executor.performActionSync(handler, CvsOperationExecutorCallback.EMPTY)
+        return executor.result
+    }
+
+    /** The result of [action] and the texts of the platform dialogs (the executor's "CVS Error" among them) it opened. */
+    private fun <T> withDialogs(action: () -> T): Pair<T, List<String>> {
+        val shown = mutableListOf<String>()
+        val previous = TestDialogManager.setTestDialog(TestDialog { shown += it; Messages.OK })
+        try {
+            return action() to shown
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+        }
+    }
+
+    private fun path(file: Path): FilePath = VcsUtil.getFilePath(BranchFixtures.virtualFile(file))
 
     /** The errors of the stock Update of [root], as the IDE receives them. */
     private fun update(root: Path): List<VcsException> = CvsUpdateEnvironment(project.get()).updateDirectories(

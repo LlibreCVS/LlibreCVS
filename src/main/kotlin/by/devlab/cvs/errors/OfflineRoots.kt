@@ -1,9 +1,11 @@
 package by.devlab.cvs.errors
 
 import com.intellij.cvsSupport2.application.CvsEntriesManager
+import com.intellij.cvsSupport2.connections.CvsEnvironment
 import com.intellij.cvsSupport2.errorHandling.CvsException
 import com.intellij.openapi.cvsIntegration.CvsResult
 import com.intellij.openapi.vcs.FilePath
+import com.intellij.openapi.vcs.VcsException
 
 /** Tells a command that sent nothing because a CVS root of its files is in offline mode from one that succeeded. */
 object OfflineRoots {
@@ -26,6 +28,9 @@ object OfflineRoots {
         }
         return null
     }
+
+    @JvmStatic
+    fun notStarted(roots: Collection<CvsEnvironment>, reported: List<VcsException>): CvsException? = null
 
     /** Adds [error] of [files] to [result] when the command reported no error and was not cancelled. */
     @JvmStatic
