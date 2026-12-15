@@ -5,6 +5,7 @@ import com.intellij.cvsSupport2.errorHandling.CvsException
 import com.intellij.openapi.vcs.VcsException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -201,5 +202,99 @@ class CvsErrorPresenterTest {
             assertTrue(refused.startsWith("$server refused $login: Wrong password. Repeat"), "${form.root}: $refused")
             assertFalse(timedOut.contains("secret") || refused.contains("secret"), "${form.root}: $timedOut $refused")
         }
+    }
+
+    @Test
+    @DisplayName("Warning stays a warning")
+    fun warningStaysAWarning() {
+        val warning = VcsException("cvs update: warning: `X' was lost").setIsWarning(true)
+
+        val rewritten = CvsErrorPresenter.userOriented(warning)
+
+        assertSame(warning, rewritten)
+        assertTrue(rewritten.isWarning)
+        assertEquals("cvs update: warning: `X' was lost", rewritten.message)
+    }
+
+    @Test
+    @DisplayName("Rewriting twice changes nothing")
+    fun rewritingTwiceChangesNothing() {
+        val once = CvsErrorPresenter.userOriented(timeout())
+
+        assertSame(once, CvsErrorPresenter.userOriented(once))
+        assertSame(once, CvsErrorPresenter.userOriented(listOf<VcsException>(once)).single())
+    }
+
+    @Test
+    @DisplayName("Error without a root gets no root")
+    fun errorWithoutARootGetsNoRoot() {
+        val rewritten = CvsErrorPresenter.userOriented(VcsException("cvs update: no such tag"))
+
+        assertFalse(rewritten is CvsException, "the error tab would offer Reconfigure CVS Root without a root")
+        assertEquals("The CVS server reported: cvs update: no such tag Check the name of the tag or branch.", rewritten.message)
+        assertEquals("cvs update: no such tag", CvsErrorPresenter.originalText(rewritten))
+
+        // An error that carried a root keeps it, and its cause stays at the same depth.
+        val original = timeout()
+        val withRoot = CvsErrorPresenter.userOriented(original)
+        assertEquals(root, (withRoot as CvsException).cvsRoot)
+        assertSame(original.cause, withRoot.cause)
+        assertFalse(withRoot.isWarning)
+    }
+
+    @Test
+    @DisplayName("Error tab shows the technical text second")
+    fun errorTabShowsTheTechnicalTextSecond() {
+        val lines = CvsErrorPresenter.treeLines(CvsErrorPresenter.userOriented(timeout()))
+
+        assertTrue(lines.first().startsWith("The CVS server cvs.example.org did not answer in time"), lines.first())
+        assertTrue(lines.drop(1).any { "Timeout while trying to connect to host: cvs.example.org" in it }, lines.joinToString())
+
+        // An error whose text is kept verbatim is not listed twice.
+        val kept = CvsErrorPresenter.userOriented(VcsException("Entries file is corrupted"))
+        assertEquals(listOf("Entries file is corrupted"), CvsErrorPresenter.treeLines(kept).toList())
+    }
+
+    @Test
+    @DisplayName("Details hold the technical text")
+    fun detailsHoldTheTechnicalText() {
+        for (error in listOf<VcsException>(timeout(), CvsErrorPresenter.userOriented(timeout()))) {
+            val details = CvsErrorPresenter.details(error)
+
+            assertTrue("Timeout while trying to connect to host: cvs.example.org" in details, details)
+            assertTrue("CVS root: $root" in details, details)
+            assertTrue("java.net.SocketTimeoutException: Connect timed out" in details, details)
+        }
+    }
+
+    @Test
+    @DisplayName("Password of the root is never shown")
+    fun passwordOfTheRootIsNeverShown() {
+        val withPassword = ":pserver:alice:secret@cvs.example.org:2401/cvs"
+        // The library may repeat the root in its own message.
+        val error = CvsException(
+            AuthenticationException("Timeout while connecting to $withPassword", SocketTimeoutException("Connect timed out")),
+            withPassword,
+        )
+
+        val text = CvsErrorPresenter.text(error)
+        val details = CvsErrorPresenter.details(CvsErrorPresenter.userOriented(error))
+
+        assertTrue("cvs.example.org" in text, text)
+        assertFalse("secret" in text, text)
+        assertTrue("CVS root: :pserver:alice:***@cvs.example.org:2401/cvs" in details, details)
+        assertFalse("secret" in details, details)
+    }
+
+    @Test
+    @DisplayName("Summary counts the further errors")
+    fun summaryCountsTheFurtherErrors() {
+        val first = VcsException("cvs update: no such tag")
+
+        assertEquals(CvsErrorPresenter.text(first), CvsErrorPresenter.summary(listOf(first)))
+        assertEquals(
+            CvsErrorPresenter.text(first) + " (1 more error(s).)",
+            CvsErrorPresenter.summary(listOf(first, VcsException("cvs update: cannot find module `x'"))),
+        )
     }
 }
