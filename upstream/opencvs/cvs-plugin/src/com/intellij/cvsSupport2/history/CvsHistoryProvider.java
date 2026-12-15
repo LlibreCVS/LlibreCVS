@@ -16,6 +16,7 @@ import com.intellij.cvsSupport2.cvsoperations.cvsLog.LocalPathIndifferentLogOper
 import com.intellij.cvsSupport2.cvsoperations.cvsTagOrBranch.ui.TagsPanel;
 import com.intellij.cvsSupport2.util.CvsVfsUtil;
 import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.cvsIntegration.CvsResult;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsException;
@@ -242,7 +243,8 @@ public class CvsHistoryProvider implements VcsHistoryProvider {
 
   /**
    * LibreCVS upstream-patch: a failed load throws its first error instead of giving an empty history, so that the IDE
-   * reports it in the History tab; the executor does not show the same error a second time.
+   * reports it in the History tab; the executor does not show the same error a second time. A load that gave no
+   * revision throws its first warning, which the executor no longer shows either (loadFailure).
    */
   private List<VcsFileRevision> createRevisions(final CvsEnvironment connectionSettings, final File lightweightFileForFile)
     throws VcsException {
@@ -265,9 +267,20 @@ public class CvsHistoryProvider implements VcsHistoryProvider {
                                    }
                                  }
                                });
-    if (executor.getResult().hasErrors()) throw executor.getResult().composeError();
+    final VcsException failure = loadFailure(executor.getResult(), !result.isEmpty());
+    if (failure != null) throw failure;
     result.sort(Collections.reverseOrder(VcsFileRevisionComparator.INSTANCE));
     return result;
+  }
+
+  /**
+   * LibreCVS upstream-patch: what a finished history load fails with, or null: its first error; else, when it gave no
+   * revision and was not cancelled, its first warning (the reason of the empty history).
+   */
+  public static @Nullable VcsException loadFailure(@NotNull CvsResult result, boolean hasRevisions) {
+    if (result.hasErrors()) return result.getErrors().get(0);
+    if (hasRevisions || result.isCanceled() || result.getWarnings().isEmpty()) return null;
+    return result.getWarnings().get(0);
   }
 
   @Override

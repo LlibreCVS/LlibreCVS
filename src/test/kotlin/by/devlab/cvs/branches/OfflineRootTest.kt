@@ -15,6 +15,7 @@ import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutor
 import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutorCallback
 import com.intellij.cvsSupport2.cvshandlers.CvsHandler
 import com.intellij.cvsSupport2.cvsoperations.cvsTagOrBranch.TagsHelper
+import com.intellij.cvsSupport2.history.CvsHistoryProvider
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.cvsIntegration.CvsResult
 import com.intellij.openapi.ui.Messages
@@ -438,17 +439,17 @@ class OfflineRootTest {
     @Test
     @DisplayName("History load that ends with only a warning reports it")
     fun historyLoadThatEndsWithOnlyAWarningReportsIt() {
-        val a = root("online-history-warning", emptyList())
-        // A file the repository does not know: the server answers the log with a warning and no revision.
-        TestData.write(a.resolve("unknown.txt"), "unknown\n".toByteArray())
-        val provider = checkNotNull(CvsVcs2.getInstance(project.get()).vcsHistoryProvider)
+        val warning = VcsException("cvs log: warning").apply { setIsWarning(true) }
+        val error = VcsException("cvs log: error")
+        val onlyAWarning = CvsResultEx().apply { addError(warning) }
+        val warningThenError = CvsResultEx().apply { addError(warning); addError(error) }
 
-        val (failure, dialogs) = withDialogs {
-            assertThrows(VcsException::class.java) { provider.createSessionFor(path(a.resolve("unknown.txt"))) }
-        }
-
-        assertTrue(failure.isWarning, "an error, not a warning: ${failure.message}")
-        assertEquals(emptyList<String>(), dialogs)
+        // No revision and only warnings: the first warning is the reason of the empty history.
+        assertEquals(warning, CvsHistoryProvider.loadFailure(onlyAWarning, false))
+        // Revisions came with the warning: the history is shown as before.
+        assertNull(CvsHistoryProvider.loadFailure(onlyAWarning, true))
+        // An error wins over a warning reported before it.
+        assertEquals(error, CvsHistoryProvider.loadFailure(warningThenError, true))
     }
 
     /** The stock Create Tag command for [ONE] of [root]. */

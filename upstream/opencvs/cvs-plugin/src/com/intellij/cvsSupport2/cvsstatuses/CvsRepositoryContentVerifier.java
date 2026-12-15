@@ -111,14 +111,20 @@ public final class CvsRepositoryContentVerifier {
   }
 
   /**
-   * LibreCVS upstream-patch: the failure a finished verification command leaves, or null. An offline root comes first:
-   * its command sends nothing (also next to an online root that did start one) and the command handler reports it as
-   * an error, which must keep the offline text instead of the wording of a repository failure.
+   * LibreCVS upstream-patch: the failure a finished verification command leaves, or null. An offline root comes first
+   * when the command reported nothing or the offline-root error of the command handler: its command sends nothing
+   * (also next to an online root that did start one), and that must keep the offline text instead of the wording of a
+   * repository failure. Any other error (e.g. of a cancelled login, which also takes the root offline) keeps its own.
    */
   public static @Nullable IOException failureOf(@NotNull CvsResult result, FilePath @NotNull [] filePaths) {
-    final IOException offline = offlineFailure(filePaths);
+    final List<VcsException> failures = result.getErrorsAndWarnings();
+    boolean onlyOffline = true;
+    for (VcsException failure : failures) {
+      if (!CvsErrorPresenter.OFFLINE.equals(failure.getMessage())) onlyOffline = false;
+    }
+    final IOException offline = onlyOffline ? offlineFailure(filePaths) : null;
     if (offline != null) return offline;
-    return result.getErrorsAndWarnings().isEmpty() ? null : repositoryFailure(result.getErrorsAndWarnings());
+    return failures.isEmpty() ? null : repositoryFailure(failures);
   }
 
   private static @NotNull IOException repositoryFailure(@NotNull List<VcsException> failures) {
