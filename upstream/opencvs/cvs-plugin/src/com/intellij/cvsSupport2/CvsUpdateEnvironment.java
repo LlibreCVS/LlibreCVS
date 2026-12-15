@@ -139,6 +139,8 @@ public class CvsUpdateEnvironment implements UpdateEnvironment {
       cvsOperationExecutor.setShowErrors(false);
       cvsOperationExecutor.performActionSync(handler, CvsOperationExecutorCallback.EMPTY);
       final CvsResult result = cvsOperationExecutor.getResult();
+      // LibreCVS upstream-patch: a root in offline mode sends nothing and reports nothing; say so instead of success.
+      by.devlab.cvs.errors.OfflineRoots.report(result, contentRoots);
       return createUpdateSessionAdapter(updatedFiles, result);
     }
     finally {

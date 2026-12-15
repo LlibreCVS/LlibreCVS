@@ -3,6 +3,16 @@ package by.devlab.cvs.branches
 import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.TestData
 import by.devlab.cvs.branches.BranchFixtures.refreshed
+import by.devlab.cvs.errors.CvsErrorPresenter
+import com.intellij.cvsSupport2.CvsUpdateEnvironment
+import com.intellij.cvsSupport2.checkinProject.CvsCheckinEnvironment
+import com.intellij.cvsSupport2.errorHandling.CvsException
+import com.intellij.openapi.util.Ref
+import com.intellij.openapi.vcs.VcsException
+import com.intellij.openapi.vcs.changes.Change
+import com.intellij.openapi.vcs.changes.CommitContext
+import com.intellij.openapi.vcs.changes.CurrentContentRevision
+import com.intellij.openapi.vcs.update.UpdatedFiles
 import com.intellij.cvsSupport2.application.CvsEntriesManager
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.cvsSupport2.cvsoperations.cvsLog.LogOperation
@@ -23,6 +33,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -158,6 +169,76 @@ class OfflineRootTest {
             ProgressManager.getInstance().runProcess<String?>({ CvsRunner.run(project.get(), handler) }, indicator)
         }
     }
+
+    @Test
+    @DisplayName("Update on an offline root reports it as offline")
+    fun updateOnAnOfflineRootReportsItAsOffline() {
+        val a = root("offline-update", emptyList())
+        commitNewerOne("offline-update")
+
+        val errors = offline(a) { update(a) }
+
+        assertEquals(listOf(CvsErrorPresenter.OFFLINE), errors.map { it.message })
+        assertEquals(rootOf(a), (errors.single() as CvsException).cvsRoot)
+        assertEquals("1.1.1.1", session.revision(a.resolve(ONE)))
+    }
+
+    @Test
+    @DisplayName("Update on an online root reports no offline error")
+    fun updateOnAnOnlineRootReportsNoOfflineError() {
+        val a = root("online-update", emptyList())
+        commitNewerOne("online-update")
+
+        val errors = update(a)
+
+        assertEquals(emptyList<String>(), errors.map { it.message })
+        assertEquals("1.2", session.revision(a.resolve(ONE)))
+    }
+
+    @Test
+    @DisplayName("Commit on an offline root reports it as offline")
+    fun commitOnAnOfflineRootReportsItAsOffline() {
+        val a = root("offline-commit", emptyList())
+        TestData.edit(a.resolve(ONE), "one, alice\n".toByteArray())
+        val change = Change(null, CurrentContentRevision(VcsUtil.getFilePath(BranchFixtures.virtualFile(a.resolve(ONE)))))
+
+        val errors = offline(a) {
+            CvsCheckinEnvironment(project.get()).commit(listOf(change), "alice", CommitContext(), mutableSetOf()).orEmpty()
+        }
+
+        assertEquals(listOf(CvsErrorPresenter.OFFLINE), errors.map { it.message })
+        assertEquals(rootOf(a), (errors.single() as CvsException).cvsRoot)
+        val fresh = session.checkout("bob", "offline-commit", session.newDirectory("offline-commit-fresh"))
+        assertEquals("1.1.1.1", session.revision(fresh.resolve(ONE)))
+    }
+
+    @Test
+    @DisplayName("Commit that prunes a directory reports no offline error")
+    fun commitThatPrunesADirectoryReportsNoOfflineError() {
+        val a = root("online-prune", emptyList())
+
+        // The removal of its only file prunes dir, which then has no CVS root; the commit throws on any error.
+        session.removeAndCommit(project.get(), a.resolve(TWO), "remove two")
+
+        val fresh = session.checkout("bob", "online-prune", session.newDirectory("online-prune-fresh"))
+        assertFalse(Files.exists(fresh.resolve(TWO)), "two.txt is still in the repository")
+    }
+
+    /** The errors of the stock Update of [root], as the IDE receives them. */
+    private fun update(root: Path): List<VcsException> = CvsUpdateEnvironment(project.get()).updateDirectories(
+        arrayOf(VcsUtil.getFilePath(BranchFixtures.virtualFile(root))), UpdatedFiles.create(), EmptyProgressIndicator(), Ref(),
+    ).exceptions
+
+    /** Bob commits revision 1.2 of [ONE] of [module]. */
+    private fun commitNewerOne(module: String) {
+        val b = session.checkout("bob", module, session.newDirectory("$module-bob"))
+        TestData.edit(b.resolve(ONE), "one, bob\n".toByteArray())
+        BranchFixtures.virtualFile(b)
+        session.commit(project.get(), listOf(b.resolve(ONE)), "bob")
+    }
+
+    private fun rootOf(root: Path): String =
+        CvsEntriesManager.getInstance().getCvsConnectionSettingsFor(BranchFixtures.virtualFile(root)).cvsRootAsString
 
     /** Runs [action] with [root]'s CVS root offline, then takes it back online. */
     private fun <T> offline(root: Path, action: () -> T): T {
