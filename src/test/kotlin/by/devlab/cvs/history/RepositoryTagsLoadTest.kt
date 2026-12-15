@@ -132,12 +132,12 @@ class RepositoryTagsLoadTest {
             assertEquals(count, shown.size, "LibreCVS notifications: ${shown.map { it.content }}")
         }
         try {
-            tags.reload(changeset.environment, "no-such-module").get(60, TimeUnit.SECONDS)
+            tags.reload(changeset.environment, "tags-late").get(60, TimeUnit.SECONDS)
             awaitShown(1)
             val first = shown.single()
             assertEquals(NotificationType.ERROR, first.type)
             assertEquals("Cannot load the CVS tags", first.title)
-            assertTrue("no-such-module" in first.content && "The CVS server reported:" in first.content, first.content)
+            assertTrue("tags-late" in first.content && "The CVS server reported:" in first.content, first.content)
             assertEquals(listOf("Retry", "Show Details"), first.actions.map { it.templateText })
 
             // Retry closes the notification and reads the tags of the same module again; that read fails too.
@@ -148,9 +148,16 @@ class RepositoryTagsLoadTest {
             awaitShown(2)
 
             // A later failure for the same module replaces the notification of the earlier one.
-            tags.reload(changeset.environment, "no-such-module").get(60, TimeUnit.SECONDS)
+            tags.reload(changeset.environment, "tags-late").get(60, TimeUnit.SECONDS)
             awaitShown(3)
             assertEquals(listOf(shown[2]), shown.filter { !it.isExpired })
+
+            // Once the tags of the module are read, the notification of the earlier failure is closed.
+            val seed = session.newDirectory("tags-late-seed")
+            TestData.write(seed.resolve("a.txt"), "a\n".toByteArray())
+            session.importModule("alice", seed, "tags-late")
+            tags.reload(changeset.environment, "tags-late").get(60, TimeUnit.SECONDS)
+            assertEquals(emptyList<Notification>(), shown.filter { !it.isExpired })
         } finally {
             Disposer.dispose(disposable)
         }

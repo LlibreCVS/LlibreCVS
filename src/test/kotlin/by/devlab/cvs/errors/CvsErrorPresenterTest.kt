@@ -1,6 +1,5 @@
 package by.devlab.cvs.errors
 
-import by.devlab.cvs.errors.CvsErrorPresenter.Kind
 import com.intellij.cvsSupport2.errorHandling.CvsException
 import com.intellij.openapi.vcs.VcsException
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -138,9 +137,10 @@ class CvsErrorPresenterTest {
             CvsErrorPresenter.text(VcsException("cvs update: cannot find module `x'")),
         )
         // The three forms a server message starts with; anything else is not a server message.
-        assertEquals(Kind.SERVER, CvsErrorPresenter.classify(VcsException("cvs server: nothing known about x")))
-        assertEquals(Kind.SERVER, CvsErrorPresenter.classify(VcsException("cvs [update aborted]: no repository")))
-        assertEquals(Kind.OTHER, CvsErrorPresenter.classify(VcsException("cvsroot is not set: check it")))
+        for (server in listOf("cvs server: nothing known about x", "cvs [update aborted]: no repository")) {
+            assertEquals("The CVS server reported: $server", CvsErrorPresenter.text(VcsException(server)))
+        }
+        assertEquals("cvsroot is not set: check it", CvsErrorPresenter.text(VcsException("cvsroot is not set: check it")))
     }
 
     @Test
@@ -176,6 +176,7 @@ class CvsErrorPresenterTest {
         assertEquals("Entries file is corrupted", CvsErrorPresenter.text(VcsException("Entries file is corrupted")))
         // A blank text becomes the class name of the failure, never a reference to the log.
         assertEquals("IllegalStateException", CvsErrorPresenter.text(IllegalStateException("  ")))
+        assertEquals("NullPointerException", CvsErrorPresenter.text(VcsException(NullPointerException())))
     }
 
     @Test
@@ -189,6 +190,9 @@ class CvsErrorPresenterTest {
             Form(":pserver:alice:secret@host:2401/cvs", "host", "alice"),
             Form(":pserver:host:/cvs", "host", null),
             Form(":pserver:alice@host:C:/repo", "host", "alice"),
+            // An @ in the repository path is not the separator of user and host.
+            Form(":pserver:alice@cvs.example.org:/cvs/my@repo", "cvs.example.org", "alice"),
+            Form(":pserver:alice:secret@cvs.example.org:/cvs/my@repo", "cvs.example.org", "alice"),
             Form(":local:C:/repo", null, null),
             Form(null, null, null),
         )
@@ -284,6 +288,10 @@ class CvsErrorPresenterTest {
         assertFalse("secret" in text, text)
         assertTrue("CVS root: :pserver:alice:***@cvs.example.org:2401/cvs" in details, details)
         assertFalse("secret" in details, details)
+
+        // An @ in the repository path does not move the place of the password.
+        val atInPath = CvsException(SocketTimeoutException("Read timed out"), ":pserver:alice:secret@cvs.example.org:/cvs/my@repo")
+        assertTrue("CVS root: :pserver:alice:***@cvs.example.org:/cvs/my@repo" in CvsErrorPresenter.details(atInPath))
     }
 
     @Test

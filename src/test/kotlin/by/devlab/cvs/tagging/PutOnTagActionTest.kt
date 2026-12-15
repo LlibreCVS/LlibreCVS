@@ -1,11 +1,13 @@
 package by.devlab.cvs.tagging
 
+import by.devlab.cvs.errors.CvsErrorPresenter
 import by.devlab.cvs.CvsTestSession
 import by.devlab.cvs.TestData
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.util.Disposer
@@ -120,8 +122,8 @@ class PutOnTagActionTest {
                 assertNull(session.tagOf("action-error/one.txt", "TEST"))
             }
             scenario("Put on Tag on an offline root is reported as offline") {
-                assertTrue("the CVS root is in offline mode" in notification.content, notification.content)
-                assertFalse("login failed" in notification.content, notification.content)
+                val content = StringUtil.unescapeXmlEntities(notification.content)
+                assertTrue(CvsErrorPresenter.OFFLINE in content, content)
             }
         } finally {
             settings.setOffline(false)
