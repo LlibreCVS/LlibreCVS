@@ -1,5 +1,8 @@
 package by.devlab.cvs.errors
 
+import com.intellij.cvsSupport2.connections.CvsRootException
+import com.intellij.cvsSupport2.connections.CvsRootException.Reason
+import com.intellij.cvsSupport2.connections.CvsRootParser
 import com.intellij.cvsSupport2.errorHandling.CvsException
 import com.intellij.openapi.vcs.VcsException
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -8,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.netbeans.lib.cvsclient.connection.AuthenticationException
 import org.netbeans.lib.cvsclient.connection.UnknownUserException
 import java.io.EOFException
@@ -303,6 +307,90 @@ class CvsErrorPresenterTest {
         assertEquals(
             CvsErrorPresenter.text(first) + " (1 more error(s).)",
             CvsErrorPresenter.summary(listOf(first, VcsException("cvs update: cannot find module `x'"))),
+        )
+    }
+
+    private val form = ":pserver:user@host:/path/to/repository"
+
+    @Test
+    @DisplayName("Empty root asks for the form")
+    fun emptyRootAsksForTheForm() {
+        val error = assertThrows<CvsRootException> { CvsRootParser.valueOf("", true) }
+
+        assertEquals("The CVS root is empty. Enter it as $form.", CvsErrorPresenter.text(error))
+    }
+
+    @Test
+    @DisplayName("Unknown method lists the supported ones")
+    fun unknownMethodListsTheSupportedOnes() {
+        val error = assertThrows<CvsRootException> { CvsRootParser.valueOf(":pservr:alice@cvs.example.org:/cvs", true) }
+
+        assertEquals(
+            "The CVS root :pservr:alice@cvs.example.org:/cvs is not valid: the connection method is missing or not " +
+                "supported. Use :pserver:, :ext: or :ssh:, for example $form.",
+            CvsErrorPresenter.text(error),
+        )
+    }
+
+    @Test
+    @DisplayName("Unreadable address asks for the form")
+    fun unreadableAddressAsksForTheForm() {
+        val error = CvsRootException("wrong remote repository: :pserver:alice", Reason.ADDRESS, ":pserver:alice")
+
+        assertEquals(
+            "The CVS root :pserver:alice is not valid: the user, host or repository path cannot be read. Enter it as $form.",
+            CvsErrorPresenter.text(error),
+        )
+    }
+
+    @Test
+    @DisplayName("Password of an invalid root is hidden")
+    fun passwordOfAnInvalidRootIsHidden() {
+        val cvsRoot = ":pservr:alice:secret@cvs.example.org:/cvs"
+        val error = CvsRootException("Invalid CVS root: \n$cvsRoot", Reason.METHOD, cvsRoot)
+
+        val text = CvsErrorPresenter.text(error)
+        val details = CvsErrorPresenter.details(error)
+
+        assertTrue(":pservr:alice:***@cvs.example.org:/cvs" in text, text)
+        assertFalse("secret" in text, text)
+        assertTrue("CVS root: :pservr:alice:***@cvs.example.org:/cvs" in details, details)
+        assertFalse("secret" in details, details)
+    }
+
+    @Test
+    @DisplayName("Invalid root forms")
+    fun invalidRootForms() {
+        // Review focus: the password is hidden with a port too, and a root without a user or a password stays whole.
+        val withPort = ":pservr:alice:secret@cvs.example.org:2401/cvs"
+        val portError = CvsRootException("Invalid CVS root: \n$withPort", Reason.METHOD, withPort)
+        assertTrue(":pservr:alice:***@cvs.example.org:2401/cvs" in CvsErrorPresenter.text(portError))
+        assertFalse("secret" in CvsErrorPresenter.text(portError) + CvsErrorPresenter.details(portError))
+
+        val noUser = ":pservr:cvs.example.org:/cvs"
+        assertTrue(noUser in CvsErrorPresenter.text(CvsRootException("Invalid CVS root: \n$noUser", Reason.METHOD, noUser)))
+    }
+
+    @Test
+    @DisplayName("Wrapped root failure is still an invalid root")
+    fun wrappedRootFailureIsStillAnInvalidRoot() {
+        // Review focus: the root failure is found inside another exception and wins over the connection rules.
+        val rootFailure = CvsRootException("Empty CVS root", Reason.EMPTY, "")
+        val wrapped = VcsException(rootFailure)
+        val underTimeout = SocketTimeoutException("Read timed out").apply { initCause(rootFailure) }
+
+        assertEquals(CvsErrorPresenter.Kind.BAD_ROOT, CvsErrorPresenter.classify(wrapped))
+        assertEquals("The CVS root is empty. Enter it as $form.", CvsErrorPresenter.text(wrapped))
+        assertEquals(CvsErrorPresenter.Kind.BAD_ROOT, CvsErrorPresenter.classify(underTimeout))
+        assertFalse(CvsErrorPresenter.isConnection(underTimeout))
+    }
+
+    @Test
+    @DisplayName("Root failure without a reason keeps the library text")
+    fun rootFailureWithoutAReasonKeepsTheLibraryText() {
+        assertEquals(
+            "The CVS root is not valid: Something else. Enter it as $form.",
+            CvsErrorPresenter.text(CvsRootException("Something else")),
         )
     }
 }

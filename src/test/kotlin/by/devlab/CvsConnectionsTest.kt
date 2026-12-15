@@ -1,5 +1,6 @@
 package by.devlab
 
+import by.devlab.cvs.errors.CvsErrorPresenter
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration
 import com.intellij.cvsSupport2.config.CvsRootConfiguration
 import com.intellij.cvsSupport2.config.ui.CvsRootFieldByFieldConfigurationPanel
@@ -85,6 +86,18 @@ class CvsConnectionsTest {
         val connection = connectionFor(":pserver:anonymous@cvs.example.invalid:/cvsroot")
 
         assertNotNull(connection)
+    }
+
+    @Test
+    @DisplayName("Local repository is named as not supported")
+    fun localRepositoryIsNamedAsNotSupported() {
+        val error = assertThrows<CvsRootException> { connectionFor(":local:C:/repo") }
+
+        assertEquals(
+            "The CVS root :local:C:/repo is a local repository, which LibreCVS does not support. Use a :pserver:, " +
+                ":ext: or :ssh: root.",
+            CvsErrorPresenter.text(error),
+        )
     }
 
     private fun assertRejected(root: String) {
