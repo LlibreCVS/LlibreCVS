@@ -1,11 +1,13 @@
 package by.devlab.cvs.errors
 
+import com.intellij.cvsSupport2.config.ui.Cvs2SettingsEditPanel
 import com.intellij.cvsSupport2.connections.CvsRootException
 import com.intellij.cvsSupport2.errorHandling.CvsException
 import com.intellij.cvsSupport2.ui.experts.SelectCvsElementStep
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.vcs.VcsException
 import com.intellij.testFramework.junit5.TestApplication
+import com.intellij.util.ThreeState
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.netbeans.lib.cvsclient.connection.AuthenticationException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 /**
@@ -93,5 +96,29 @@ class CvsErrorDialogsTest {
         onEdt { SelectCvsElementStep.showTreeError(VcsException("cvs server: cannot find module `x'")) }
 
         assertEquals(listOf("CVS Error" to "The CVS server reported: cvs server: cannot find module `x'"), shown)
+    }
+
+    @Test
+    @DisplayName("Test Connection failure is user-oriented")
+    fun testConnectionFailureIsUserOriented() {
+        val failure = AuthenticationException("Timeout while trying to connect to host: cvs.example.org", SocketTimeoutException())
+
+        assertEquals(
+            "The CVS server cvs.example.org did not answer in time (the plugin waits at most 10 s for the connection). " +
+                "Check the network or VPN and repeat the operation.",
+            Cvs2SettingsEditPanel.connectionFailureText(null, failure, root),
+        )
+        // A login that gave no answer (an interrupted wait) keeps its stock text.
+        assertEquals("Login failed", Cvs2SettingsEditPanel.connectionFailureText(ThreeState.NO, null, root))
+    }
+
+    @Test
+    @DisplayName("Test Connection with a cancelled password prompt says so")
+    fun testConnectionWithACancelledPasswordPromptSaysSo() {
+        assertEquals(
+            "The login to cvs.example.org was cancelled. If the CVS root is now offline, turn offline mode off with " +
+                "VCS > CVS > Toggle Offline Mode.",
+            Cvs2SettingsEditPanel.connectionFailureText(ThreeState.UNSURE, null, root),
+        )
     }
 }
