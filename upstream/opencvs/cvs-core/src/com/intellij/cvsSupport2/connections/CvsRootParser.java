@@ -63,7 +63,8 @@ public final class CvsRootParser {
     final CvsRootParser result = new CvsRootParser();
     if (rootString.isEmpty()) {
       if (check) {
-        throw new CvsRootException(CvsBundle.message("message.error.empty.cvs.root"));
+        // LibreCVS upstream-patch: the failure carries its reason and the root for the error presenter.
+        throw new CvsRootException(CvsBundle.message("message.error.empty.cvs.root"), CvsRootException.Reason.EMPTY, rootString);
       }
       result.METHOD = CvsMethod.PSERVER_METHOD;
       return result;
@@ -96,7 +97,9 @@ public final class CvsRootParser {
         }
         else {
           if (check) {
-            throw new CvsRootException(CvsBundle.message("error.message.wrong.remote.repository", rootString));
+            // LibreCVS upstream-patch: the failure carries its reason and the root for the error presenter.
+            throw new CvsRootException(CvsBundle.message("error.message.wrong.remote.repository", rootString),
+                                       CvsRootException.Reason.ADDRESS, rootString);
           }
           else {
             result.REPOSITORY = suffix;
@@ -212,7 +215,9 @@ public final class CvsRootParser {
       }
     }
     if (check) {
-      throw new CvsRootException(CvsBundle.message("message.error.invalid.cvs.root", rootString));
+      // LibreCVS upstream-patch: the failure carries its reason and the root for the error presenter.
+      throw new CvsRootException(CvsBundle.message("message.error.invalid.cvs.root", rootString),
+                                 CvsRootException.Reason.METHOD, rootString);
     }
     METHOD = CvsMethod.AVAILABLE_METHODS[0];
     if (!StringUtil.startsWithChar(rootString, ':')) return rootString;

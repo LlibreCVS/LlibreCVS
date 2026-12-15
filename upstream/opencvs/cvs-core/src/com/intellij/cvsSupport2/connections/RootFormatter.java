@@ -43,7 +43,9 @@ public class RootFormatter<Settings extends CvsSettings> {
       fillSettings(root, result);
     }
     else {
-      throw new CvsRootException(CvsBundle.message("exception.text.unsupported.method", root.METHOD, rootAsString));
+      // LibreCVS upstream-patch: the failure carries its reason and the root for the error presenter.
+      throw new CvsRootException(CvsBundle.message("exception.text.unsupported.method", root.METHOD, rootAsString),
+                                 CvsRootException.Reason.METHOD, rootAsString);
     }
     return result;
   }

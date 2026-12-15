@@ -1,5 +1,7 @@
 package by.devlab.cvs.errors
 
+import com.intellij.cvsSupport2.connections.CvsRootException
+import com.intellij.cvsSupport2.connections.CvsRootException.Reason
 import com.intellij.cvsSupport2.errorHandling.CvsException
 import com.intellij.openapi.vcs.VcsException
 import org.netbeans.lib.cvsclient.connection.AuthenticationException
@@ -23,13 +25,14 @@ import java.nio.file.FileSystemException
 object CvsErrorPresenter {
 
     enum class Kind {
-        TIMEOUT, UNREACHABLE, UNKNOWN_HOST, CONNECTION_LOST, LOGIN_REFUSED, LOGIN_CANCELLED, SERVER, LOCAL_FILE, OTHER
+        BAD_ROOT, TIMEOUT, UNREACHABLE, UNKNOWN_HOST, CONNECTION_LOST, LOGIN_REFUSED, LOGIN_CANCELLED, SERVER, LOCAL_FILE, OTHER
     }
 
     /** What a LibreCVS operation reports when no CVS command started and there is no error: the root is offline. */
     const val OFFLINE: String = "The CVS command did not run: the CVS root is in offline mode. Turn it off with " +
         "VCS > CVS > Toggle Offline Mode and repeat the operation."
 
+    private const val ROOT_FORM = ":pserver:user@host:/path/to/repository"
     private const val MAX_DEPTH = 10
     private const val LOGIN_CANCELLED_MESSAGE = "Authentication canceled"
     private val SERVER_MESSAGE = Regex("""^cvs( \[[a-z]+ aborted]| [a-z]+)?: """)
@@ -50,10 +53,12 @@ object CvsErrorPresenter {
     @JvmOverloads
     fun text(error: Throwable, cvsRoot: String? = (error as? CvsException)?.cvsRoot): String {
         val (kind, matched) = classified(chain(error), error)
+        if (matched is CvsRootException) return hide(matched.cvsRoot, badRootText(matched))
         val target = Target.of(cvsRoot)
         val server = if (target.host == null) "The CVS server" else "The CVS server ${target.host}"
         val toServer = if (target.host == null) "the CVS server" else "the CVS server ${target.host}"
         return hide(cvsRoot, when (kind) {
+            Kind.BAD_ROOT -> error("a root failure is worded above")
             Kind.TIMEOUT -> "$server did not answer in time (the plugin waits at most " +
                 "${ConnectionSettings.MAX_CONNECT_TIMEOUT_MILLIS / 1000} s for the connection). Check the network or " +
                 "VPN and repeat the operation."
@@ -102,13 +107,14 @@ object CvsErrorPresenter {
     /** The technical text behind an error: its original messages, the CVS root without a password, the cause chain. */
     fun details(error: Throwable): String {
         val source = (error as? UserOriented)?.original ?: error
-        val cvsRoot = (source as? CvsException)?.cvsRoot
+        val badRoot = chain(source).firstNotNullOfOrNull { (it as? CvsRootException)?.cvsRoot }?.takeIf { it.isNotEmpty() }
+        val cvsRoot = (source as? CvsException)?.cvsRoot ?: badRoot
         val lines = buildList {
             if (source is VcsException) addAll(source.messages) else add(ownText(source))
             if (cvsRoot != null) add("CVS root: $cvsRoot")
             chain(source).forEach { add(it.javaClass.name + (it.message?.let { message -> ": $message" } ?: "")) }
         }
-        return hide(cvsRoot, lines.joinToString("\n"))
+        return hide(badRoot, hide(cvsRoot, lines.joinToString("\n")))
     }
 
     /** The user-oriented text of the first error and how many more there are. */
@@ -116,6 +122,21 @@ object CvsErrorPresenter {
         val first = errors.firstOrNull() ?: return ""
         val more = errors.size - 1
         return userOriented(first).message + if (more > 0) " ($more more error(s).)" else ""
+    }
+
+    /** The wording of a CVS root that cannot be used, by the reason its thrower gave. */
+    private fun badRootText(failure: CvsRootException): String {
+        val root = failure.cvsRoot
+        return when (failure.reason) {
+            Reason.EMPTY -> "The CVS root is empty. Enter it as $ROOT_FORM."
+            Reason.METHOD -> "The CVS root $root is not valid: the connection method is missing or not supported. " +
+                "Use :pserver:, :ext: or :ssh:, for example $ROOT_FORM."
+            Reason.ADDRESS -> "The CVS root $root is not valid: the user, host or repository path cannot be read. " +
+                "Enter it as $ROOT_FORM."
+            Reason.LOCAL -> "The CVS root $root is a local repository, which LibreCVS does not support. Use a " +
+                ":pserver:, :ext: or :ssh: root."
+            null -> "The CVS root is not valid: ${libraryText(failure)}. Enter it as $ROOT_FORM."
+        }
     }
 
     /** [text] with the password of [cvsRoot] replaced wherever the root is quoted. */
@@ -138,6 +159,7 @@ object CvsErrorPresenter {
     private fun classified(chain: List<Throwable>, error: Throwable): Pair<Kind, Throwable> {
         fun first(vararg types: Class<out Throwable>) = chain.firstOrNull { t -> types.any { it.isInstance(t) } }
 
+        first(CvsRootException::class.java)?.let { return Kind.BAD_ROOT to it }
         first(SocketTimeoutException::class.java)?.let { return Kind.TIMEOUT to it }
         first(UnknownHostException::class.java)?.let { return Kind.UNKNOWN_HOST to it }
         first(ConnectException::class.java, NoRouteToHostException::class.java)?.let { return Kind.UNREACHABLE to it }

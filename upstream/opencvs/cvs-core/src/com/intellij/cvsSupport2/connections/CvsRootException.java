@@ -23,8 +23,31 @@ import com.intellij.openapi.ui.Messages;
  */
 public class CvsRootException extends RuntimeException {
 
+  // LibreCVS upstream-patch: the reason and the root let the error presenter word the failure without reading
+  // the message, which stays as it was.
+  public enum Reason { EMPTY, METHOD, ADDRESS, LOCAL }
+
+  private final Reason myReason;
+  private final String myCvsRoot;
+
   public CvsRootException(String message) {
+    this(message, null, null);
+  }
+
+  public CvsRootException(String message, Reason reason, String cvsRoot) {
     super(message);
+    myReason = reason;
+    myCvsRoot = cvsRoot;
+  }
+
+  /** Why the root cannot be used; null when the thrower gave no reason. */
+  public Reason getReason() {
+    return myReason;
+  }
+
+  /** The root string as it was entered (it may hold a password); null when the thrower gave none. */
+  public String getCvsRoot() {
+    return myCvsRoot;
   }
 
   public void show(){

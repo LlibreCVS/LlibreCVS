@@ -39,11 +39,14 @@ public class IDEARootFormatter implements CvsRootSettingsBuilder<CvsConnectionSe
   @Override
   public CvsConnectionSettings createSettings(final CvsMethod method, final String cvsRootAsString) {
     if (method == null) {
-      throw new CvsRootException(CvsBundle.message("message.error.missing.cvs.root", cvsRootAsString));
+      // LibreCVS upstream-patch: the failures of this method carry their reason and the root for the error presenter.
+      throw new CvsRootException(CvsBundle.message("message.error.missing.cvs.root", cvsRootAsString),
+                                 CvsRootException.Reason.METHOD, cvsRootAsString);
     }
     if (method.equals(CvsMethod.LOCAL_METHOD)) {
       // LibreCVS upstream-patch: a local connection runs a cvs executable, which this plugin never does.
-      throw new CvsRootException("Local CVS repositories are not supported; use pserver, ext or ssh");
+      throw new CvsRootException("Local CVS repositories are not supported; use pserver, ext or ssh",
+                                 CvsRootException.Reason.LOCAL, cvsRootAsString);
     }
     else if (method.equals(CvsMethod.PSERVER_METHOD)) {
       return new PServerCvsSettings(myCvsRootConfiguration);
@@ -55,7 +58,8 @@ public class IDEARootFormatter implements CvsRootSettingsBuilder<CvsConnectionSe
       return new SshConnectionSettings(myCvsRootConfiguration);
     }
 
-    throw new CvsRootException(CvsBundle.message("exception.text.unsupported.method", method, cvsRootAsString));
+    throw new CvsRootException(CvsBundle.message("exception.text.unsupported.method", method, cvsRootAsString),
+                               CvsRootException.Reason.METHOD, cvsRootAsString);
   }
 
   @Override
