@@ -1,3 +1,18 @@
+<h2>1.1.0</h2>
+<p>Released 2026-12-15.</p>
+<h3>Every CVS command reports a CVS root in offline mode</h3>
+<p>A CVS root goes into offline mode when its login is cancelled or the IDE works offline. 1.0.16 made Update and Commit report such a root. The other CVS commands still sent nothing to the server and ended with an empty result or as if they had succeeded. Every command now fails with "The CVS command did not run: the CVS root is in offline mode." and the way to turn it off, <b>VCS → CVS → Toggle Offline Mode</b>. The working copy and the repository are untouched.</p>
+<ul>
+<li><b>Annotate and History</b> report the offline root instead of showing an empty annotation or an empty list of revisions. The content of a revision opened from History reports it too, instead of an internal error.</li>
+<li><b>Create Tag, Create Branch, Delete Tag, Edit, Unedit, Get and Check Status</b> report it instead of ending without an error although nothing was done.</li>
+<li><b>The tag chooser</b> says "Cannot load tags: " followed by the offline message instead of "No tags found".</li>
+<li><b>Rollback</b> that has to take a file from the repository reports a failure and leaves the file as it was. Until now it reported the restore as completed.</li>
+<li><b>A failed History load is shown in the History tab</b>, whatever its cause, instead of an empty list with the error in the CVS tool window.</li>
+</ul>
+<h3>Fixes</h3>
+<ul>
+<li><b>The password inside a CVS root is hidden whatever characters it contains.</b> A password written into the root, as in <code>:pserver:user:password@host:/path</code>, was shown whole in error messages, <b>Show Details</b> and the IDE log when it contained a <code>/</code>. It is now hidden in every form of the root the plugin accepts, in the technical lines of the CVS tool window and in the log lines of tag loading too.</li>
+</ul>
 <h2>1.0.16</h2>
 <p>Released 2026-12-15.</p>
 <h3>The remaining CVS error dialogs say what happened and what to do</h3>

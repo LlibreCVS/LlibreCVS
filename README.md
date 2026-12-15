@@ -15,7 +15,7 @@ The plugin is published in a custom plugin repository. Add it once; after that t
 2. Click **+**, enter `https://devlab.by/plugins/updatePlugins.xml` and click **OK**.
 3. On the **Marketplace** tab find **LibreCVS**, click **Install** and restart the IDE.
 
-To install without the repository, download [LibreCVS-1.0.16.zip](https://devlab.by/plugins/LibreCVS-1.0.16.zip)
+To install without the repository, download [LibreCVS-1.1.0.zip](https://devlab.by/plugins/LibreCVS-1.1.0.zip)
 and choose **Install Plugin from Disk…** in the same gear menu.
 
 ## User guide
@@ -143,8 +143,8 @@ user guide sources (`docs/guide/`).
 
 ```
 bash tools/mirror-public.sh --public <public-repo> --dry-run         # list what would be mirrored
-bash tools/mirror-public.sh --public <public-repo> --tag v1.0.N      # mirror and tag a release
-bash tools/mirror-public.sh --public <public-repo> --tag v1.0.N --push
+bash tools/mirror-public.sh --public <public-repo> --tag vX.Y.Z      # mirror and tag a release
+bash tools/mirror-public.sh --public <public-repo> --tag vX.Y.Z --push
 ```
 
 It walks the first-parent line of `main` after the sync point (the ref `refs/mirror/public`; the first run names
