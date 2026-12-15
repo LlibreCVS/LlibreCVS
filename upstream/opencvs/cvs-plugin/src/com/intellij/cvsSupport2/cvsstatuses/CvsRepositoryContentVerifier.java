@@ -1,6 +1,8 @@
 // Copyright 2000-2020 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.intellij.cvsSupport2.cvsstatuses;
 
+import by.devlab.cvs.errors.CvsErrorPresenter;
+import by.devlab.cvs.errors.OfflineRoots;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.actions.update.UpdateSettings;
 import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutor;
@@ -23,6 +25,7 @@ import com.intellij.openapi.vcs.update.UpdatedFiles;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.vcsUtil.VcsUtil;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -85,6 +88,12 @@ public final class CvsRepositoryContentVerifier {
       if (!result.getErrorsAndWarnings().isEmpty()) {
         throw repositoryFailure(result.getErrorsAndWarnings());
       }
+      // LibreCVS upstream-patch: an offline root sends nothing and reports no error, also next to an online root
+      // that did start a command; say that it is offline instead of blaming the login.
+      final IOException offline = offlineFailure(filePaths);
+      if (offline != null) {
+        throw offline;
+      }
       if (!commandStarted.get()) {
         throw new IOException(CvsBundle.message("cvs.repository.verification.error.not.started"));
       }
@@ -97,6 +106,13 @@ public final class CvsRepositoryContentVerifier {
     finally {
       baseline.abortRepositoryVerification(snapshot);
     }
+  }
+
+  /** LibreCVS upstream-patch: the failure of a verification whose files include a CVS root in offline mode, or null. */
+  public static @Nullable IOException offlineFailure(FilePath @NotNull [] filePaths) {
+    return OfflineRoots.error(filePaths) == null
+           ? null
+           : new IOException(CvsErrorPresenter.OFFLINE + CvsErrorPresenter.UNCHANGED_BASELINE);
   }
 
   private static @NotNull IOException repositoryFailure(@NotNull List<VcsException> failures) {

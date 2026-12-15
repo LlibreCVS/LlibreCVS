@@ -1,6 +1,8 @@
 // Copyright 2000-2020 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.intellij.cvsSupport2.actions;
 
+import by.devlab.cvs.errors.CvsErrorDialogs;
+import by.devlab.cvs.errors.CvsErrorPresenter;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.CvsVcs2;
 import com.intellij.cvsSupport2.cvsstatuses.CvsLocalContentBaseline;
@@ -68,8 +70,9 @@ public final class VerifyLocalContentWithRepositoryAction extends CvsGlobalActio
           return;
         }
         if (myError != null) {
-          Messages.showErrorDialog(project, myError.getLocalizedMessage(),
-                                   CvsBundle.message("cvs.repository.verification.title"));
+          // LibreCVS upstream-patch: a file system error says what to do, and the technical text goes to the IDE log.
+          CvsErrorDialogs.show(project, CvsBundle.message("cvs.repository.verification.title"),
+                               CvsErrorPresenter.INSTANCE.localText(myError), myError);
           return;
         }
         if (myResult == null) {

@@ -1,5 +1,7 @@
 package com.intellij.cvsSupport2.actions;
 
+import by.devlab.cvs.errors.CvsErrorDialogs;
+import by.devlab.cvs.errors.CvsErrorPresenter;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.CvsVcs2;
 import com.intellij.cvsSupport2.cvsstatuses.CvsLocalContentBaseline;
@@ -66,8 +68,9 @@ public final class CreateLocalContentBaselineAction extends CvsGlobalAction {
           return;
         }
         if (myError != null) {
-          Messages.showErrorDialog(project, myError.getLocalizedMessage(),
-                                   CvsBundle.message("cvs.local.baseline.title"));
+          // LibreCVS upstream-patch: a file system error says what to do, and the technical text goes to the IDE log.
+          CvsErrorDialogs.show(project, CvsBundle.message("cvs.local.baseline.title"),
+                               CvsErrorPresenter.INSTANCE.localText(myError), myError);
           return;
         }
         if (myResult == null) {
