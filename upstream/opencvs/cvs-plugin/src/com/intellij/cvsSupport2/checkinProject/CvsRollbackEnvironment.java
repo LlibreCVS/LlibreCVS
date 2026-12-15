@@ -282,7 +282,6 @@ public class CvsRollbackEnvironment extends DefaultRollbackEnvironment {
           else if (!restoreFailures(handler).isEmpty()) {
             for (VcsException error : handler.getErrorsExceptAborted()) {
               if (error.isWarning()) LOG.info(error.getMessage());
-              else LOG.warn(error);
             }
             // LibreCVS upstream-patch: a LibreCVS notification with Retry (the same files again) and Show Details;
             // the technical text it shows is in the log too.

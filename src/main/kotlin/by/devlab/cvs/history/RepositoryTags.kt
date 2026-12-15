@@ -145,6 +145,8 @@ class RepositoryTags(private val project: Project) : Disposable {
         }
         val loaded = TagIndex.build(operation.names)
         indices.compute(environment.cvsRootAsString) { _, current -> (current ?: TagIndex.EMPTY).replacing(module, loaded) }
+        // The tags are read: a notification of an earlier failure of this read says nothing true any more.
+        failures.remove(environment.cvsRootAsString to module)?.expire()
         changed()
         return true
     }

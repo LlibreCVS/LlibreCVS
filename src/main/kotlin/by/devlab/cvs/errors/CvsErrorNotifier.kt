@@ -28,7 +28,7 @@ object CvsErrorNotifier {
 
     /** Opens the window with the technical text; tests replace it, since a headless test cannot show a dialog. */
     @Volatile
-    var showDetails: (Project?, String) -> Unit = { project, details -> CvsErrorDetailsDialog(project, details).show() }
+    internal var showDetails: (Project?, String) -> Unit = { project, details -> CvsErrorDetailsDialog(project, details).show() }
 
     /**
      * A notification of the group "LibreCVS" with [text] as plain text. [retry] adds the action "Retry", which closes

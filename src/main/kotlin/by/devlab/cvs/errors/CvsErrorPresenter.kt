@@ -121,8 +121,10 @@ object CvsErrorPresenter {
     /** [text] with the password of [cvsRoot] replaced wherever the root is quoted. */
     private fun hide(cvsRoot: String?, text: String): String {
         if (cvsRoot == null) return text
-        val at = cvsRoot.lastIndexOf('@')
         val userStart = if (cvsRoot.startsWith(":")) cvsRoot.indexOf(':', 1) + 1 else 0
+        // The password stands before the path: an @ in the path is not its end.
+        val pathStart = cvsRoot.indexOf('/', userStart).let { if (it < 0) cvsRoot.length else it }
+        val at = cvsRoot.lastIndexOf('@', pathStart)
         val colon = cvsRoot.indexOf(':', userStart)
         if (colon < 0 || colon > at) return text
         return text.replace(cvsRoot, cvsRoot.substring(0, colon) + ":***" + cvsRoot.substring(at))
@@ -155,7 +157,14 @@ object CvsErrorPresenter {
     }
 
     /** The text of a failure that has no wording of its own; a blank one is the class name, never "see the log". */
-    private fun ownText(error: Throwable): String = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+    private fun ownText(error: Throwable): String {
+        val message = error.message
+        if (!message.isNullOrBlank() && !(error is VcsException && message == UNKNOWN_ERROR)) return message
+        return ((error as? VcsException)?.cause ?: error).javaClass.simpleName
+    }
+
+    /** What the platform gives a [VcsException] made from a cause without a message. */
+    private val UNKNOWN_ERROR: String by lazy { VcsException(Throwable()).message }
 
     /** The library's text as a part of a sentence: the template adds the full stop. */
     private fun libraryText(matched: Throwable): String = ownText(matched).trim().removeSuffix(".")
@@ -175,9 +184,11 @@ object CvsErrorPresenter {
                     if (method == "local" || method == "fork") return NONE
                     rest = rest.substring(methodEnd + 1)
                 }
-                val at = rest.lastIndexOf('@')
-                val user = if (at < 0) null else rest.substring(0, at).substringBefore(':').takeIf { it.isNotEmpty() }
-                val host = rest.substring(at + 1).takeWhile { it != ':' && it != '/' }
+                // The user and the host stand before the path: an @ in the path separates nothing.
+                val authority = rest.substringBefore('/')
+                val at = authority.lastIndexOf('@')
+                val user = if (at < 0) null else authority.substring(0, at).substringBefore(':').takeIf { it.isNotEmpty() }
+                val host = authority.substring(at + 1).substringBefore(':')
                 // One letter before the colon is a Windows drive of a local path, not a host.
                 return if (host.length < 2) NONE else Target(host, user)
             }
