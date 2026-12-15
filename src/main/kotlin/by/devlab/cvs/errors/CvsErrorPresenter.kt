@@ -47,6 +47,7 @@ object CvsErrorPresenter {
     fun isConnection(error: Throwable): Boolean =
         classify(error) in setOf(Kind.TIMEOUT, Kind.UNREACHABLE, Kind.UNKNOWN_HOST, Kind.CONNECTION_LOST)
 
+    @JvmOverloads
     fun text(error: Throwable, cvsRoot: String? = (error as? CvsException)?.cvsRoot): String {
         val (kind, matched) = classified(chain(error), error)
         val target = Target.of(cvsRoot)

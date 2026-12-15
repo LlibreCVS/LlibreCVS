@@ -30,7 +30,7 @@ class CvsErrorNotifierTest {
             ":pserver:alice@cvs.example.org:/cvs",
         )
 
-        val (_, notification) = BranchFixtures.notified(project.get()) {
+        val (_, notification) = BranchFixtures.notified<Unit>(project.get()) {
             BrowseCvsRepositoryAction.reportFailure(project.get(), failure, NotificationType.ERROR)
         }
 

@@ -1,6 +1,8 @@
 // Copyright 2000-2019 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.intellij.cvsSupport2.actions;
 
+import by.devlab.cvs.errors.CvsErrorNotifier;
+import by.devlab.cvs.errors.CvsErrorPresenter;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.actions.cvsContext.CvsContext;
 import com.intellij.cvsSupport2.config.CvsRootConfiguration;
@@ -13,11 +15,10 @@ import com.intellij.cvsSupport2.ui.CvsTabbedWindow;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.Presentation;
+import com.intellij.notification.NotificationType;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.ui.MessageType;
 import com.intellij.openapi.vcs.VcsException;
-import com.intellij.openapi.vcs.ui.VcsBalloonProblemNotifier;
 import com.intellij.util.Consumer;
 import org.jetbrains.annotations.NotNull;
 
@@ -65,13 +66,13 @@ public class BrowseCvsRepositoryAction extends AbstractAction implements DumbAwa
     if (mySelectedConfiguration == null) return;
     final Project project = context.getProject();
     if (! loginImpl(context.getProject(),
-                    e -> VcsBalloonProblemNotifier.showOverChangesView(project, e.getMessage(), MessageType.WARNING))) return;
+                    e -> reportFailure(project, e, NotificationType.WARNING))) return;
     super.onActionPerformed(context, tabbedWindow, successfully, handler);
     if (successfully){
       LOG.assertTrue(project != null);
       LOG.assertTrue(mySelectedConfiguration != null);
       final BrowserPanel browserPanel = new BrowserPanel(mySelectedConfiguration, project,
-                                                         e -> VcsBalloonProblemNotifier.showOverChangesView(project, e.getMessage(), MessageType.ERROR));
+                                                         e -> reportFailure(project, e, NotificationType.ERROR));
       tabbedWindow.addTab(getTitleText(), browserPanel,
                           true, true, true, true, browserPanel.getActionGroup(), "cvs.browse");
     }
@@ -105,11 +106,20 @@ public class BrowseCvsRepositoryAction extends AbstractAction implements DumbAwa
     try {
       return performer.loginAll(false);
     } catch (Exception e) {
-      VcsBalloonProblemNotifier.showOverChangesView(project, e.getMessage(), MessageType.ERROR);
+      reportFailure(project, e, NotificationType.ERROR);
       return false;
     }
   }
 
+
+  /**
+   * LibreCVS upstream-patch: a failure of Browse CVS Repository is shown as a LibreCVS notification with its
+   * user-oriented text (what happened and what to do) and Show Details, instead of a balloon with the raw text.
+   */
+  public static void reportFailure(Project project, @NotNull Throwable failure, @NotNull NotificationType type) {
+    CvsErrorNotifier.notify(project, "Browse CVS Repository", CvsErrorPresenter.INSTANCE.text(failure),
+                            CvsErrorPresenter.INSTANCE.details(failure), type);
+  }
   private static String getTitleText() {
     return CvsBundle.message("operation.name.browse.repository");
   }

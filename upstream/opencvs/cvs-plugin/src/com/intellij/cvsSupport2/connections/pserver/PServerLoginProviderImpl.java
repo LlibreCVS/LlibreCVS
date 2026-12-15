@@ -15,6 +15,8 @@
  */
 package com.intellij.cvsSupport2.connections.pserver;
 
+import by.devlab.cvs.errors.CvsErrorNotifier;
+import by.devlab.cvs.errors.CvsErrorPresenter;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration;
 import com.intellij.cvsSupport2.connections.login.CvsLoginWorker;
@@ -103,7 +105,11 @@ public class PServerLoginProviderImpl extends PServerLoginProvider {
         storePassword(cvsRoot, password);
       }
       catch (IOException e) {
-        showConnectionErrorMessage(myProject, CvsBundle.message("error.message.cannot.store.password", e.getLocalizedMessage()));
+        // LibreCVS upstream-patch: a LibreCVS notification with Show Details (the technical text of the failure)
+        // instead of a balloon.
+        CvsErrorNotifier.notify(myProject, "CVS login",
+                                CvsBundle.message("error.message.cannot.store.password", e.getLocalizedMessage()),
+                                CvsErrorPresenter.INSTANCE.details(e));
         return false;
       }
       mySettings.storePassword(password);
