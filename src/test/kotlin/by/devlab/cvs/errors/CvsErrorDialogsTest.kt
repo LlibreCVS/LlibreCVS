@@ -3,9 +3,17 @@ package by.devlab.cvs.errors
 import com.intellij.cvsSupport2.CvsUtil
 import com.intellij.cvsSupport2.config.ui.Cvs2SettingsEditPanel
 import com.intellij.cvsSupport2.connections.CvsRootException
+import com.intellij.cvsSupport2.cvsExecution.ModalityContext
+import com.intellij.cvsSupport2.cvshandlers.CvsHandler
+import com.intellij.cvsSupport2.cvshandlers.FileSetToBeUpdated
+import com.intellij.cvsSupport2.cvsoperations.cvsTagOrBranch.TagsHelper
 import com.intellij.cvsSupport2.errorHandling.CvsException
 import com.intellij.cvsSupport2.ui.experts.SelectCvsElementStep
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vcs.VcsException
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.util.ThreeState
@@ -16,7 +24,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.netbeans.lib.cvsclient.connection.AuthenticationException
+import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.file.AccessDeniedException
@@ -98,6 +108,42 @@ class CvsErrorDialogsTest {
         onEdt { SelectCvsElementStep.showTreeError(VcsException("cvs server: cannot find module `x'")) }
 
         assertEquals(listOf("CVS Error" to "The CVS server reported: cvs server: cannot find module `x'"), shown)
+    }
+
+    /** A command that fails the way a login to a server that refuses the connection does. */
+    private inner class RefusedHandler : CvsHandler("Load tags", FileSetToBeUpdated.EMPTY) {
+        override fun internalRun(project: Project?, executor: ModalityContext, runInReadAction: Boolean) {
+            myErrorMessageProcessor.addError(
+                CvsException(AuthenticationException("Connection refused", ConnectException("Connection refused")), root),
+            )
+        }
+
+        override fun login(project: Project?) = false
+        override fun isCanceled() = false
+        override fun getFilesToProcessCount() = 0
+    }
+
+    @Test
+    @DisplayName("Tag chooser failure is reported once")
+    fun tagChooserFailureIsReportedOnce() {
+        // The executor's own "CVS Error" dialog would come through the platform's test dialog.
+        val executorDialogs = mutableListOf<String>()
+        val previous = TestDialogManager.setTestDialog(TestDialog { executorDialogs += it; Messages.OK })
+        try {
+            val failure = assertThrows<VcsException> { TagsHelper.runLoadTags(RefusedHandler(), null) }
+            onEdt { TagsHelper.showErrorMessage(failure) }
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+        }
+
+        assertEquals(
+            listOf(
+                "Select Tag" to "Cannot load tags: Cannot connect to the CVS server cvs.example.org. Check the network or " +
+                    "VPN, and the host and port of the CVS root.",
+            ),
+            shown,
+        )
+        assertEquals(emptyList<String>(), executorDialogs)
     }
 
     @Test
