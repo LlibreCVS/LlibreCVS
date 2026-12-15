@@ -1,6 +1,9 @@
 // Copyright 2000-2018 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.intellij.cvsSupport2;
 
+import by.devlab.cvs.errors.CvsErrorDialogs;
+import by.devlab.cvs.errors.CvsErrorPresenter;
+import by.devlab.cvs.errors.DamagedEntries;
 import com.intellij.CvsBundle;
 import com.intellij.application.options.CodeStyle;
 import com.intellij.cvsSupport2.application.CvsEntriesManager;
@@ -232,12 +235,9 @@ public class CvsUtil {
     catch (Exception ex) {
       final String entries = loadFrom(dir, ENTRIES, true);
       if (entries != null) {
-        ApplicationManager.getApplication().invokeLater(() -> {
-          final String entriesFileRelativePath = CVS + File.separatorChar + ENTRIES;
-          Messages.showErrorDialog(
-            CvsBundle.message("message.error.invalid.entries", entriesFileRelativePath, dir.getAbsolutePath(), entries),
-            CvsBundle.message("message.error.invalid.entries.title"));
-        });
+        // LibreCVS upstream-patch: one notification per directory with the file content behind Show Details; the
+        // modal dialog interrupted unrelated work, repeated on every read and dumped the whole file.
+        DamagedEntries.report(dir, CVS + File.separatorChar + ENTRIES, entries);
       }
       return entriesHandler;
     }
@@ -748,9 +748,15 @@ public class CvsUtil {
     }
 
     catch (final IOException e) {
-      SwingUtilities.invokeLater(() -> Messages.showErrorDialog(CvsBundle.message("message.error.restore.entry", file.getPresentableUrl(), e.getLocalizedMessage()),
-                                                            CvsBundle.message("message.error.restore.entry.title")));
+      // LibreCVS upstream-patch: the dialog says what happened and what to do; the technical text goes to the log.
+      SwingUtilities.invokeLater(() -> CvsErrorDialogs.show(null, CvsBundle.message("message.error.restore.entry.title"),
+                                                            restoreEntryFailureText(file.getName(), e), e));
     }
+  }
+
+  /** LibreCVS upstream-patch: what the "Restore Entry" dialog shows when the entry of a removed file cannot be put back. */
+  public static String restoreEntryFailureText(String fileName, IOException e) {
+    return "The removal of " + fileName + " could not be undone. " + CvsErrorPresenter.INSTANCE.localText(e);
   }
 
   public static boolean fileExistsInCvs(VirtualFile file) {
