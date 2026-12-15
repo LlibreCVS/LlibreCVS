@@ -1,8 +1,8 @@
 package by.devlab.cvs.branches
 
+import by.devlab.cvs.errors.CvsErrorNotifier
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.cvsSupport2.cvsoperations.cvsLog.LogOperation
-import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.PersistentStateComponent
@@ -17,7 +17,6 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.coroutineToIndicator
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.util.text.StringUtil
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.messages.Topic
 import com.intellij.util.xmlb.annotations.Attribute
@@ -196,18 +195,16 @@ class BranchListService(
         publish()
     }
 
-    /** One warning notification naming each of [roots] whose last load failed, by the error's first line. */
+    /** One warning notification naming each of [roots] whose last load failed, by the error's first line, with Retry. */
     private fun notifyFailures(roots: List<Path>) {
         val failed = synchronized(lock) { roots.mapNotNull { root -> errors[root]?.let { root to it } } }
         if (failed.isEmpty() || disposed || project.isDisposed) return
         val text = failed.joinToString("\n") { (root, error) -> "${root.fileName}: ${firstLine(error)}" }
-        NotificationGroupManager.getInstance().getNotificationGroup("LibreCVS")
-            .createNotification(
-                "Cannot refresh the CVS branch list",
-                StringUtil.escapeXmlEntities(text).replace("\n", "<br>"),
-                NotificationType.WARNING,
-            )
-            .notify(project)
+        // Retry loads the same roots again; no Show Details: only the user-oriented text of a load error is kept.
+        val failedRoots = failed.map { it.first }
+        CvsErrorNotifier.notify(project, "Cannot refresh the CVS branch list", text, type = NotificationType.WARNING) {
+            if (!disposed && !project.isDisposed) load(failedRoots)
+        }
     }
 
     /** Drops the counts of [branch] in [root]'s list: it covers the whole root until the next load (design decision 24). */
