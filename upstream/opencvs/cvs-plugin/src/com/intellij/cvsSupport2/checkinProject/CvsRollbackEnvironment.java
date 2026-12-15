@@ -23,11 +23,13 @@ import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutor;
 import com.intellij.cvsSupport2.cvsExecution.DefaultCvsOperationExecutorCallback;
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler;
 import com.intellij.cvsSupport2.cvshandlers.CvsHandler;
+import com.intellij.history.LocalHistory;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MessageType;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vcs.changes.Change;
@@ -39,11 +41,20 @@ import com.intellij.openapi.vcs.ui.VcsBalloonProblemNotifier;
 import com.intellij.openapi.vfs.VirtualFile;
 import org.jetbrains.annotations.NotNull;
 import org.netbeans.lib.cvsclient.admin.Entry;
+import org.netbeans.lib.cvsclient.connection.ConnectionSettings;
 
+import java.io.File;
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * @author yole
@@ -70,13 +81,13 @@ public class CvsRollbackEnvironment extends DefaultRollbackEnvironment {
 
       switch (change.getType()) {
         case DELETED:
-          if (!restoreFileFromLocalBase(filePath, parent, name, vcsExceptions)) {
+          if (!restoreFileFromLocalBase(myProject, filePath, parent, name, vcsExceptions)) {
             repositoryRestores.add(filePath);
           }
           break;
 
         case MODIFICATION:
-          if (!restoreFileFromLocalBase(filePath, parent, name, vcsExceptions)) {
+          if (!restoreFileFromLocalBase(myProject, filePath, parent, name, vcsExceptions)) {
             repositoryRestores.add(filePath);
           }
           break;
@@ -116,10 +127,11 @@ public class CvsRollbackEnvironment extends DefaultRollbackEnvironment {
    * @return {@code true} when the file was restored locally or cannot be restored; {@code false} when a
    * repository-backed restore must be scheduled.
    */
-  private boolean restoreFileFromLocalBase(@NotNull FilePath filePath,
-                                           VirtualFile parent,
-                                           @NotNull String name,
-                                           @NotNull List<? super VcsException> exceptions) {
+  private static boolean restoreFileFromLocalBase(@NotNull Project project,
+                                                  @NotNull FilePath filePath,
+                                                  VirtualFile parent,
+                                                  @NotNull String name,
+                                                  @NotNull List<? super VcsException> exceptions) {
     if (parent == null) {
       addRollbackError(filePath, CvsBundle.message("message.error.rollback.parent.unavailable"), null, exceptions);
       return true;
@@ -132,14 +144,110 @@ public class CvsRollbackEnvironment extends DefaultRollbackEnvironment {
     }
 
     try {
-      final boolean makeReadOnly = CvsConfiguration.getInstance(myProject).MAKE_NEW_FILES_READONLY;
+      final boolean makeReadOnly = CvsConfiguration.getInstance(project).MAKE_NEW_FILES_READONLY;
       if (CvsUtil.restoreFileFromCachedContentOrThrow(parent, name, entry.getRevision(), makeReadOnly)) {
+        return true;
+      }
+      if (restoreFileFromLocalHistory(parent, name, entry, makeReadOnly)) {
         return true;
       }
     }
     catch (IOException e) {
       addRollbackError(filePath, CvsBundle.message("message.error.rollback.cache.restore", e.getMessage()), e, exceptions);
       return true;
+    }
+    return false;
+  }
+
+  /**
+   * LibreCVS upstream-patch: restores one modified file without the server, the way Rollback does it first.
+   *
+   * @return {@code true} when the file was restored locally or cannot be restored (the reason is added to
+   * {@code exceptions}); {@code false} when Rollback queues a repository restore for it.
+   */
+  public static boolean restoreLocally(@NotNull Project project,
+                                       @NotNull FilePath filePath,
+                                       @NotNull List<? super VcsException> exceptions) {
+    return restoreFileFromLocalBase(project, filePath, filePath.getVirtualFileParent(), filePath.getName(), exceptions);
+  }
+
+  /**
+   * LibreCVS upstream-patch: the second local source of Rollback, the one the diff already uses: the content Local
+   * History holds for the time stamp of the CVS/Entries line, i.e. the file as CVS left it. Not for the result of a
+   * merge, whose Entries line does not describe the file's base content, and not when Local History holds more than
+   * one content for that second (an edit saved in the second CVS wrote the file): the base cannot be told apart then.
+   *
+   * @return {@code false} when Local History has no such content, or more than one.
+   */
+  private static boolean restoreFileFromLocalHistory(@NotNull VirtualFile parent,
+                                                     @NotNull String name,
+                                                     @NotNull Entry entry,
+                                                     boolean makeReadOnly) throws IOException {
+    final Date entryDate = entry.getLastModified();
+    if (entry.isResultOfMerge() || entryDate == null) return false;
+    final VirtualFile virtualFile = parent.findChild(name);
+    if (virtualFile == null || virtualFile.isDirectory()) return false;
+    final long entryTime = entryDate.getTime();
+    final Set<Long> matches = new HashSet<>();
+    final int[] matchCount = {0};
+    LocalHistory.getInstance().getByteContent(virtualFile, timestamp -> {
+      if (Math.abs(timestamp - entryTime) < 1000) {
+        matches.add(timestamp);
+        matchCount[0]++;
+      }
+      return false;
+    });
+    if (matchCount[0] != 1) return false;
+    final byte[] content = LocalHistory.getInstance().getByteContent(virtualFile, matches::contains);
+    if (content == null) return false;
+
+    final File file = new File(parent.getPath(), name);
+    if (!file.canWrite() && !file.setWritable(true)) {
+      throw new IOException("Cannot make restore target writable: " + file);
+    }
+    FileUtil.writeToFile(file, content);
+    if (!file.setLastModified(entryTime)) {
+      LOG.warn("Cannot restore timestamp for " + file);
+    }
+    if (makeReadOnly && !file.setWritable(false)) {
+      throw new IOException("Cannot make restored file read-only: " + file);
+    }
+    return true;
+  }
+
+  /**
+   * LibreCVS upstream-patch: what the user is told when the repository restore of Rollback failed: the first error,
+   * how many more there are, and for a failure to connect what to do. The IDE log has every error in full.
+   */
+  public static @NotNull String restoreFailureText(@NotNull List<? extends VcsException> failures) {
+    final VcsException first = failures.isEmpty() ? null : failures.get(0);
+    final String message = first == null ? null : first.getMessage();
+    final StringBuilder text = new StringBuilder(CvsBundle.message(
+      "message.rollback.remote.failed.cause",
+      message == null || message.isBlank() ? CvsBundle.message("message.error.rollback.unknown") : message.strip()));
+    if (failures.size() > 1) {
+      text.append(' ').append(CvsBundle.message("message.rollback.remote.failed.more", failures.size() - 1));
+    }
+    if (first != null && hasCause(first, SocketTimeoutException.class)) {
+      text.append(' ').append(CvsBundle.message("message.rollback.remote.failed.timeout",
+                                                ConnectionSettings.MAX_CONNECT_TIMEOUT_MILLIS / 1000));
+    }
+    if (first != null && isConnectionFailure(first)) {
+      text.append(' ').append(CvsBundle.message("message.rollback.remote.failed.connection"));
+    }
+    return text.toString();
+  }
+
+  private static boolean isConnectionFailure(@NotNull Throwable failure) {
+    return hasCause(failure, SocketTimeoutException.class) || hasCause(failure, ConnectException.class) ||
+           hasCause(failure, NoRouteToHostException.class) || hasCause(failure, UnknownHostException.class);
+  }
+
+  private static boolean hasCause(@NotNull Throwable failure, @NotNull Class<? extends Throwable> type) {
+    Throwable cause = failure;
+    for (int depth = 0; cause != null && depth < 10; depth++) {
+      if (type.isInstance(cause)) return true;
+      cause = cause.getCause();
     }
     return false;
   }
@@ -186,7 +294,7 @@ public class CvsRollbackEnvironment extends DefaultRollbackEnvironment {
             }
             VcsBalloonProblemNotifier.showOverChangesView(
               myProject,
-              CvsBundle.message("message.rollback.remote.failed", restoreFailures(handler).size()),
+              restoreFailureText(restoreFailures(handler)),
               MessageType.ERROR);
           }
           else {
