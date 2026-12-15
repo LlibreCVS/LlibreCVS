@@ -1,0 +1,52 @@
+package by.devlab.cvs.errors
+
+import com.intellij.cvsSupport2.connections.CvsRootException
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.testFramework.junit5.TestApplication
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+
+/**
+ * Capability error-reporting, requirements "An unusable CVS root is named with the form to enter" and "Error dialogs
+ * outside the executor are user-oriented": what the dialogs of the wizards, the settings and the actions show. The
+ * dialog is replaced by a recorder of (title, text); the failures are built by hand, nothing connects to a server.
+ */
+@TestApplication
+class CvsErrorDialogsTest {
+
+    private val root = ":pserver:alice@cvs.example.org:/cvs"
+    private val shown = mutableListOf<Pair<String, String>>()
+    private val defaultDialog = CvsErrorDialogs.showDialog
+
+    @BeforeEach
+    fun recordDialogs() {
+        CvsErrorDialogs.showDialog = { _, text, title -> shown += title to text }
+    }
+
+    @AfterEach
+    fun restoreDialogs() {
+        CvsErrorDialogs.showDialog = defaultDialog
+    }
+
+    private fun onEdt(action: () -> Unit) = ApplicationManager.getApplication().invokeAndWait(action)
+
+    @Test
+    @DisplayName("Invalid root dialog shows the user-oriented text")
+    fun invalidRootDialogShowsTheUserOrientedText() {
+        val cvsRoot = ":pservr:alice@cvs.example.org:/cvs"
+
+        onEdt { CvsRootException("Invalid CVS root: \n$cvsRoot", CvsRootException.Reason.METHOD, cvsRoot).show() }
+
+        assertEquals(
+            listOf(
+                "Invalid CVS Root" to "The CVS root :pservr:alice@cvs.example.org:/cvs is not valid: the connection method " +
+                    "is missing or not supported. Use :pserver:, :ext: or :ssh:, for example " +
+                    ":pserver:user@host:/path/to/repository.",
+            ),
+            shown,
+        )
+    }
+}

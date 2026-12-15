@@ -15,6 +15,7 @@ import org.junit.jupiter.api.assertThrows
 import org.netbeans.lib.cvsclient.connection.AuthenticationException
 import org.netbeans.lib.cvsclient.connection.UnknownUserException
 import java.io.EOFException
+import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketException
@@ -308,6 +309,36 @@ class CvsErrorPresenterTest {
             CvsErrorPresenter.text(first) + " (1 more error(s).)",
             CvsErrorPresenter.summary(listOf(first, VcsException("cvs update: cannot find module `x'"))),
         )
+    }
+
+    @Test
+    @DisplayName("Baseline file error tells the user what to do")
+    fun baselineFileErrorTellsTheUserWhatToDo() {
+        val text = CvsErrorPresenter.localText(AccessDeniedException("C:\\cache\\baseline.dat"))
+
+        assertTrue(text.startsWith("Cannot read or write"), text)
+        assertTrue("baseline.dat" in text, text)
+        assertTrue("Close the program that holds the file" in text, text)
+    }
+
+    @Test
+    @DisplayName("Baseline message of the plugin stays as it is")
+    fun baselineMessageOfThePluginStaysAsItIs() {
+        val sentence = "A local CVS content baseline operation is already running."
+
+        assertEquals(sentence, CvsErrorPresenter.localText(IOException(sentence)))
+    }
+
+    @Test
+    @DisplayName("Truncated local file is not a lost connection")
+    fun truncatedLocalFileIsNotALostConnection() {
+        val text = CvsErrorPresenter.localText(EOFException())
+
+        assertFalse("connection" in text, text)
+        assertEquals("EOFException", text)
+        // Review focus: a socket failure of a local operation keeps its text too, and a blank message is the class name.
+        assertEquals("Socket closed", CvsErrorPresenter.localText(SocketException("Socket closed")))
+        assertEquals("IOException", CvsErrorPresenter.localText(IOException(" ")))
     }
 
     private val form = ":pserver:user@host:/path/to/repository"
