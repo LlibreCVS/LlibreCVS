@@ -55,7 +55,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Capability cvs-branches, requirement "Branch operations fail when no CVS command ran": the branch operations on a
+ * Capability cvs-branches, requirement "Branch operations fail when no CVS command ran", and capability error-reporting,
+ * the requirements about a CVS root in offline mode: the branch operations and the stock CVS commands on a
  * root taken offline the way a cancelled login or Toggle Offline Mode takes it, against the throwaway server. Every
  * root of the test server shares one CVS root, so each test takes it offline only around the operation under test.
  */
@@ -266,9 +267,11 @@ class OfflineRootTest {
     fun createTagOnAnOfflineRootReportsItAsOffline() {
         val a = root("offline-tag", emptyList())
 
-        val (result, _) = withDialogs { offline(a) { run(tagHandler(a, "T_OFFLINE")) } }
+        val (result, dialogs) = withDialogs { offline(a) { run(tagHandler(a, "T_OFFLINE")) } }
 
         assertEquals(listOf(CvsErrorPresenter.OFFLINE), result.errors.map { it.message })
+        // The stock action shows it the way it shows any of its errors: one "CVS Error" dialog (no tool window in tests).
+        assertEquals(listOf(CvsErrorPresenter.OFFLINE), dialogs)
         assertEquals(rootOf(a), (result.errors.single() as CvsException).cvsRoot)
         assertNull(session.tagOf("offline-tag/$ONE", "T_OFFLINE"))
     }
@@ -417,6 +420,35 @@ class OfflineRootTest {
         val failure = offline(a) { CvsRepositoryContentVerifier.failureOf(result, arrayOf(path(a))) }
 
         assertEquals(CvsErrorPresenter.OFFLINE + " The existing baseline was not changed.", failure?.message)
+    }
+
+    @Test
+    @DisplayName("Verify failure of a login error on an offline root keeps that error")
+    fun verifyFailureOfALoginErrorOnAnOfflineRootKeepsThatError() {
+        val a = root("offline-verify-login", emptyList())
+        // A cancelled password prompt takes the root offline and reports its own error.
+        val result = CvsResultEx().apply { addError(CvsException("Authentication canceled", rootOf(a))) }
+
+        val failure = offline(a) { CvsRepositoryContentVerifier.failureOf(result, arrayOf(path(a))) }
+
+        assertTrue("Authentication canceled" in failure!!.message!!, failure.message)
+        assertFalse(CvsErrorPresenter.OFFLINE in failure.message!!, failure.message)
+    }
+
+    @Test
+    @DisplayName("History load that ends with only a warning reports it")
+    fun historyLoadThatEndsWithOnlyAWarningReportsIt() {
+        val a = root("online-history-warning", emptyList())
+        // A file the repository does not know: the server answers the log with a warning and no revision.
+        TestData.write(a.resolve("unknown.txt"), "unknown\n".toByteArray())
+        val provider = checkNotNull(CvsVcs2.getInstance(project.get()).vcsHistoryProvider)
+
+        val (failure, dialogs) = withDialogs {
+            assertThrows(VcsException::class.java) { provider.createSessionFor(path(a.resolve("unknown.txt"))) }
+        }
+
+        assertTrue(failure.isWarning, "an error, not a warning: ${failure.message}")
+        assertEquals(emptyList<String>(), dialogs)
     }
 
     /** The stock Create Tag command for [ONE] of [root]. */
