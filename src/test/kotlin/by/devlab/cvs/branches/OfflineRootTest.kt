@@ -100,6 +100,33 @@ class OfflineRootTest {
     }
 
     @Test
+    @DisplayName("Branch list refresh failure offers Retry")
+    fun branchListRefreshFailureOffersRetry() {
+        val a = root("offline-retry", listOf("BR_FIX"))
+        val lists = BranchListService.getInstance(project.get())
+
+        val (_, notification) = BranchFixtures.notified(project.get()) {
+            offline(a) {
+                lists.load(listOf(a))
+                lists.awaitLoad()
+            }
+        }
+        assertEquals(listOf("Retry"), notification.actions.map { it.templateText })
+
+        // The root is online again: Retry loads its list and closes the notification.
+        BranchFixtures.click(notification, "Retry")
+        lists.awaitLoad()
+        assertTrue(notification.isExpired, "the notification stays open")
+        assertNull(lists.error(a))
+        assertTrue(lists.list(a)!!.loadedAt != LOADED_AT, "the list was not loaded again")
+
+        // A second use of the same Retry does nothing.
+        lists.set(a, listOf("BR_FIX"), LOADED_AT)
+        BranchFixtures.click(notification, "Retry")
+        lists.awaitLoad()
+        assertEquals(LOADED_AT, lists.list(a)!!.loadedAt)
+    }
+    @Test
     @DisplayName("Complete Merge on an offline root keeps the merge")
     fun completeMergeOnAnOfflineRootKeepsTheMerge() {
         val a = root("offline-complete", listOf("BR_FIX"))
