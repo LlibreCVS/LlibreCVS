@@ -29,8 +29,17 @@ object OfflineRoots {
         return null
     }
 
+    /**
+     * The offline-root error of a command whose login answered "no": null when the login [reported] an error itself,
+     * else the error for the first of [roots] that is valid and in offline mode, else null (e.g. a login wait that
+     * was interrupted).
+     */
     @JvmStatic
-    fun notStarted(roots: Collection<CvsEnvironment>, reported: List<VcsException>): CvsException? = null
+    fun notStarted(roots: Collection<CvsEnvironment>, reported: List<VcsException>): CvsException? {
+        if (reported.isNotEmpty()) return null
+        val offline = roots.firstOrNull { it.isValid && it.isOffline } ?: return null
+        return CvsException(CvsErrorPresenter.OFFLINE, offline.cvsRootAsString)
+    }
 
     /** Adds [error] of [files] to [result] when the command reported no error and was not cancelled. */
     @JvmStatic

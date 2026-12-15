@@ -15,6 +15,7 @@
  */
 package com.intellij.cvsSupport2.cvshandlers;
 
+import by.devlab.cvs.errors.OfflineRoots;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.CvsUtil;
 import com.intellij.cvsSupport2.actions.cvsContext.CvsLightweightFile;
@@ -436,7 +437,14 @@ public class CommandCvsHandler extends CvsHandler {
 
     final LoginPerformer performer = new LoginPerformer(project, allRoots, e -> myErrorMessageProcessor.addError(e));
     performer.setForceCheck(true);
-    return performer.loginAll();
+    final boolean loggedIn = performer.loginAll();
+    // LibreCVS upstream-patch: an offline root answers "no" without an error and the command never starts; that is an
+    // error of the command, which each caller shows the way it shows any of its errors.
+    if (!loggedIn) {
+      final CvsException offline = OfflineRoots.notStarted(allRoots, getErrors());
+      if (offline != null) myErrorMessageProcessor.addError(offline);
+    }
+    return loggedIn;
   }
 
   @Override
