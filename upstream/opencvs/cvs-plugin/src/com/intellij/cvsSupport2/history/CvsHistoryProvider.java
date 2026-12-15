@@ -18,6 +18,7 @@ import com.intellij.cvsSupport2.util.CvsVfsUtil;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
+import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vcs.annotate.ShowAllAffectedGenericAction;
 import com.intellij.openapi.vcs.history.*;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -154,7 +155,7 @@ public class CvsHistoryProvider implements VcsHistoryProvider {
 
   @Override
   @Nullable
-  public VcsHistorySession createSessionFor(final FilePath filePath) {
+  public VcsHistorySession createSessionFor(final FilePath filePath) throws VcsException {
     final List<VcsFileRevision> fileRevisionList = createRevisions(filePath);
     if (fileRevisionList == null) return null;
     return new MyHistorySession(fileRevisionList, filePath);
@@ -204,7 +205,7 @@ public class CvsHistoryProvider implements VcsHistoryProvider {
   }
 
   @Override
-  public void reportAppendableHistory(FilePath path, VcsAppendableHistorySessionPartner partner) {
+  public void reportAppendableHistory(FilePath path, VcsAppendableHistorySessionPartner partner) throws VcsException {
     final VcsHistorySession session;
     if (path instanceof CvsFilePath) {
       final CvsRepositoryLocation location = ((CvsFilePath)path).getRepositoryLocation();
@@ -229,7 +230,7 @@ public class CvsHistoryProvider implements VcsHistoryProvider {
   }
 
   @Nullable
-  public List<VcsFileRevision> createRevisions(final FilePath filePath) {
+  public List<VcsFileRevision> createRevisions(final FilePath filePath) throws VcsException {
     final File file = filePath.getIOFile();
     final VirtualFile root = CvsVfsUtil.refreshAndFindFileByIoFile(file.getParentFile());
     // check if we have a history pane open for a file in a package which has just been deleted
@@ -239,10 +240,16 @@ public class CvsHistoryProvider implements VcsHistoryProvider {
     return createRevisions(env, lightweightFileForFile);
   }
 
-  private List<VcsFileRevision> createRevisions(final CvsEnvironment connectionSettings, final File lightweightFileForFile) {
+  /**
+   * LibreCVS upstream-patch: a failed load throws its first error instead of giving an empty history, so that the IDE
+   * reports it in the History tab; the executor does not show the same error a second time.
+   */
+  private List<VcsFileRevision> createRevisions(final CvsEnvironment connectionSettings, final File lightweightFileForFile)
+    throws VcsException {
     final LocalPathIndifferentLogOperation logOperation = new LocalPathIndifferentLogOperation(connectionSettings);
     logOperation.addFile(lightweightFileForFile);
     final CvsOperationExecutor executor = new CvsOperationExecutor(myProject);
+    executor.setShowErrors(false);
     final ArrayList<VcsFileRevision> result = new ArrayList<>();
     executor.performActionSync(new CommandCvsHandler(CvsBundle.message("operation.name.load.file.content"), logOperation),
                                new DefaultCvsOperationExecutorCallback() {
@@ -258,6 +265,7 @@ public class CvsHistoryProvider implements VcsHistoryProvider {
                                    }
                                  }
                                });
+    if (executor.getResult().hasErrors()) throw executor.getResult().composeError();
     result.sort(Collections.reverseOrder(VcsFileRevisionComparator.INSTANCE));
     return result;
   }
