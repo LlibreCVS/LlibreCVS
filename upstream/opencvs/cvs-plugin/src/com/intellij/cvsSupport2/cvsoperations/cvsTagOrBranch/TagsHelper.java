@@ -1,11 +1,13 @@
 // Copyright 2000-2020 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.intellij.cvsSupport2.cvsoperations.cvsTagOrBranch;
 
+import by.devlab.cvs.errors.CvsErrorDialogs;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutor;
 import com.intellij.cvsSupport2.cvsExecution.CvsOperationExecutorCallback;
 import com.intellij.cvsSupport2.cvsExecution.ModalityContextImpl;
 import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler;
+import com.intellij.cvsSupport2.cvshandlers.CvsHandler;
 import com.intellij.cvsSupport2.cvsoperations.common.CvsCommandOperation;
 import com.intellij.cvsSupport2.cvsoperations.common.CvsOperation;
 import com.intellij.cvsSupport2.cvsoperations.cvsLog.LogOperation;
@@ -98,13 +100,21 @@ public class TagsHelper {
 
   private static BranchesProvider getBranchesProvider(CvsOperation operation, Project project) throws VcsException {
     LOG.assertTrue(operation instanceof BranchesProvider);
+    runLoadTags(new CommandCvsHandler(CvsBundle.message("load.tags.operation.name"), operation, true), project);
+    return (BranchesProvider)operation;
+  }
+
+  /**
+   * LibreCVS upstream-patch: runs the command that loads the tags and throws its first error. The executor does not
+   * show the errors itself: the chooser's dialog reports the failure, which used to be shown twice.
+   */
+  public static void runLoadTags(CvsHandler handler, Project project) throws VcsException {
     final CvsOperationExecutor executor =
       new CvsOperationExecutor(true, project, new ModalityContextImpl(ModalityState.defaultModalityState()));
-    final CommandCvsHandler handler = new CommandCvsHandler(CvsBundle.message("load.tags.operation.name"), operation, true);
+    executor.setShowErrors(false);
     executor.performActionSync(handler, CvsOperationExecutorCallback.EMPTY);
     final CvsResult executionResult = executor.getResult();
     if (executionResult.hasErrors()) throw executionResult.composeError();
-    return (BranchesProvider)operation;
   }
 
   public static Collection<FilePath> findVcsRoots(FilePath[] files, Project project) {
@@ -131,9 +141,10 @@ public class TagsHelper {
     return getBranchesProvider(new LogOperation(files), project).getAllBranches();
   }
 
-  private static void showErrorMessage(VcsException e1) {
-    Messages.showErrorDialog(CvsBundle.message("error.message.cannot.load.tags", e1.getLocalizedMessage()),
-                             CvsBundle.message("operation.name.select.tag"));
+  // LibreCVS upstream-patch: the one report of a failed tag loading; the technical text goes to the IDE log.
+  public static void showErrorMessage(VcsException e1) {
+    CvsErrorDialogs.show(null, CvsBundle.message("operation.name.select.tag"),
+                         CvsBundle.message("error.message.cannot.load.tags", e1.getLocalizedMessage()), e1);
   }
 
   @Nullable
