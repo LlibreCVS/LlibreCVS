@@ -1,3 +1,20 @@
+<h2>1.0.15</h2>
+<p>Released 2026-12-15.</p>
+<h3>CVS errors say what happened and what to do</h3>
+<p>A failed CVS operation used to show the raw text of the CVS library, such as "Timeout while trying to connect to host", or pointed to the IDE log. The message now says what happened and what to do next.</p>
+<ul>
+<li><b>Connection and login problems are named</b>: the server did not answer within 10 seconds, the connection was refused or lost, the server name is not known, the login was refused, or the CVS root is in offline mode. The message names the server and the next step, for example to check the network or VPN, to enter the password again, or to turn offline mode off with <b>VCS → CVS → Toggle Offline Mode</b>.</li>
+<li><b>A message of the CVS server is quoted as it is</b> after "The CVS server reported:", and for the common ones the plugin adds what to do, for example "Update the file and commit again." after a failed up-to-date check.</li>
+<li><b>The same wording everywhere</b>: the CVS Error dialog, the CVS tool window, the errors of Commit, Update, Annotate and History, and the plugin's own notifications. The CVS tool window shows the technical text under the message.</li>
+<li><b>Show Details</b> in the notifications of a failed Rollback, a failed tag loading, Browse CVS Repository and storing the password opens a window with the technical text of the error and a <b>Copy</b> button, to send with a problem report.</li>
+<li><b>Retry</b> in the notifications of a failed Rollback, a failed branch list refresh and a failed tag loading runs the same operation again.</li>
+<li><b>A failed tag loading in the Repository tab is now reported</b> with a notification that names the module; until now it was only written to the IDE log.</li>
+</ul>
+<h3>Fixes</h3>
+<ul>
+<li><b>Rollback of a modified file works without the CVS server.</b> When the plugin has no copy of the file kept after a diff, Rollback now restores a file edited in the IDE from Local History, at once and without a connection. Until now it asked the server and failed when the server could not be reached. The server is asked only when neither local source has the content, and always for a file that is the result of a merge.</li>
+<li><b>A failed Rollback names the cause</b> instead of "CVS restore finished with 1 error(s). See the IDE log for details."; the files that were not received stay as they were.</li>
+</ul>
 <h2>1.0.14</h2>
 <p>Released 2026-12-08.</p>
 <h3>Copy File List: each file in one list</h3>
