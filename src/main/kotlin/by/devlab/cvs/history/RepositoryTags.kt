@@ -1,6 +1,8 @@
 package by.devlab.cvs.history
 
 import by.devlab.cvs.branches.CvsRunner
+import by.devlab.cvs.errors.CvsErrorNotifier
+import by.devlab.cvs.errors.CvsErrorPresenter
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList.FileRevision
 import com.intellij.cvsSupport2.connections.CvsEnvironment
@@ -9,6 +11,7 @@ import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler
 import com.intellij.cvsSupport2.cvsoperations.common.CvsExecutionEnvironment
 import com.intellij.cvsSupport2.cvsoperations.common.LocalPathIndifferentOperation
 import com.intellij.cvsSupport2.cvsoperations.cvsLog.RlogCommand
+import com.intellij.notification.Notification
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
@@ -16,6 +19,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vcs.VcsException
 import org.jetbrains.annotations.TestOnly
 import org.netbeans.lib.cvsclient.command.Command
 import org.netbeans.lib.cvsclient.command.log.LogInformation
@@ -40,6 +44,9 @@ class RepositoryTags(private val project: Project) : Disposable {
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val pending = ConcurrentHashMap.newKeySet<CompletableFuture<Unit>>()
     private val loads = AtomicInteger()
+
+    /** The open failure notification of a tag read, by CVS root and module. */
+    private val failures = ConcurrentHashMap<Pair<String, String>, Notification>()
 
     /** The loaded tags of [root], or null when they were never loaded (or every load failed). */
     fun index(root: String): TagIndex? = indices[root]
@@ -77,8 +84,8 @@ class RepositoryTags(private val project: Project) : Disposable {
 
     /**
      * Reads the tags of every file of [module] with one `rlog -h` on a pooled thread; on success they replace that
-     * module's paths in the root's snapshot and the listeners are told, on failure a warning is logged (no dialog) and
-     * the root keeps what it had.
+     * module's paths in the root's snapshot and the listeners are told, on failure the root keeps what it had and the
+     * user gets an error notification with Retry (no dialog).
      */
     fun reload(environment: CvsEnvironment, module: String): CompletableFuture<Unit> {
         loads.incrementAndGet()
@@ -87,7 +94,7 @@ class RepositoryTags(private val project: Project) : Disposable {
         future.whenComplete { _, _ -> pending -= future }
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
-                load(environment, module)
+                load(environment, module) { failure -> notifyFailure(environment, module, failure) }
             } finally {
                 future.complete(Unit)
             }
@@ -97,26 +104,43 @@ class RepositoryTags(private val project: Project) : Disposable {
 
     /**
      * Reads the tags of every file of [module] on the calling thread, as [reload] does; whether they were read. A
-     * cancel of the current progress indicator ends it with [ProcessCanceledException].
+     * failure is logged and not notified: the caller says itself what an incomplete read means. A cancel of the
+     * current progress indicator ends it with [ProcessCanceledException].
      */
-    fun load(environment: CvsEnvironment, module: String): Boolean = try {
-        read(environment, module)
+    fun load(environment: CvsEnvironment, module: String): Boolean = load(environment, module) {}
+
+    private fun load(environment: CvsEnvironment, module: String, onFailure: (CvsRunner.Failure) -> Unit): Boolean = try {
+        read(environment, module, onFailure)
     } catch (e: ProcessCanceledException) {
         throw e
     } catch (e: Throwable) {
         LOG.warn("Could not read the tags of $module from ${environment.cvsRootAsString}", e)
+        onFailure(CvsRunner.Failure(CvsErrorPresenter.text(e), CvsErrorPresenter.details(e)))
         false
     }
 
-    private fun read(environment: CvsEnvironment, module: String): Boolean {
+    /**
+     * One error notification per root and module: a history load repeats the read, so a new failure closes the
+     * notification of the previous one. Retry reads the tags of the same module again.
+     */
+    private fun notifyFailure(environment: CvsEnvironment, module: String, failure: CvsRunner.Failure) {
+        if (project.isDisposed) return
+        val notification = CvsErrorNotifier.notify(project, "Cannot load the CVS tags", "$module: ${failure.text}", failure.details) {
+            if (!project.isDisposed) reload(environment, module)
+        }
+        failures.put(environment.cvsRootAsString to module, notification)?.expire()
+    }
+
+    private fun read(environment: CvsEnvironment, module: String, onFailure: (CvsRunner.Failure) -> Unit): Boolean {
         if (project.isDisposed) return false
         val operation = TagsOperation(environment, module)
         val missing = mutableListOf<String>()
-        val error = CvsRunner.run(project, CommandCvsHandler("Load tags", operation, false), onMessage = { message ->
+        val failure = CvsRunner.failure(project, CommandCvsHandler("Load tags", operation, false), onMessage = { message ->
             if (CANNOT_FIND.matches(message.trim())) missing += message.trim()
-        }) ?: missing.firstOrNull()
-        if (error != null) {
-            LOG.warn("Could not read the tags of $module from ${environment.cvsRootAsString}: $error")
+        }) ?: missing.firstOrNull()?.let { CvsRunner.Failure(CvsErrorPresenter.text(VcsException(it)), it) }
+        if (failure != null) {
+            LOG.warn("Could not read the tags of $module from ${environment.cvsRootAsString}: ${failure.text}")
+            onFailure(failure)
             return false
         }
         val loaded = TagIndex.build(operation.names)

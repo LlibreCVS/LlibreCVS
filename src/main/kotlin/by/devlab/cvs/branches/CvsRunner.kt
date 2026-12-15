@@ -52,7 +52,18 @@ internal object CvsRunner {
         handler: CvsHandler,
         ignored: (String) -> Boolean = { false },
         onMessage: (String) -> Unit = {},
-    ): String? {
+    ): String? = failure(project, handler, ignored, onMessage)?.text
+
+    /** Why a run failed: the user-oriented [text] and the technical [details] (null when there is none to show). */
+    class Failure(val text: String, val details: String?)
+
+    /** What [run] does, returning the technical details of the errors together with their text. */
+    fun failure(
+        project: Project,
+        handler: CvsHandler,
+        ignored: (String) -> Boolean = { false },
+        onMessage: (String) -> Unit = {},
+    ): Failure? {
         val started = AtomicInteger()
         handler.addCvsListener(object : CvsMessagesAdapter() {
             // OpenCVS fires it once per command, after the login.
@@ -76,8 +87,13 @@ internal object CvsRunner {
         }
         if (executor.result.isCanceled) throw ProcessCanceledException()
         val errors = executor.result.errors.filter { !it.isWarning && !ignored(CvsErrorPresenter.originalText(it)) }
-        if (errors.isEmpty()) return if (started.get() == 0 && executor.result.errors.isEmpty()) CvsErrorPresenter.OFFLINE else null
-        return errors.joinToString("; ") { error -> error.message?.takeIf { it.isNotBlank() } ?: error.toString() }
+        if (errors.isEmpty()) {
+            return if (started.get() == 0 && executor.result.errors.isEmpty()) Failure(CvsErrorPresenter.OFFLINE, null) else null
+        }
+        return Failure(
+            errors.joinToString("; ") { error -> error.message?.takeIf { it.isNotBlank() } ?: error.toString() },
+            errors.joinToString("\n\n") { CvsErrorPresenter.details(it) },
+        )
     }
 
     /**
