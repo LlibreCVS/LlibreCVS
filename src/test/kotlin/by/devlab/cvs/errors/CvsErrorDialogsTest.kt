@@ -1,13 +1,20 @@
 package by.devlab.cvs.errors
 
 import com.intellij.cvsSupport2.connections.CvsRootException
+import com.intellij.cvsSupport2.errorHandling.CvsException
+import com.intellij.cvsSupport2.ui.experts.SelectCvsElementStep
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.vcs.VcsException
 import com.intellij.testFramework.junit5.TestApplication
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.netbeans.lib.cvsclient.connection.AuthenticationException
+import java.net.UnknownHostException
 
 /**
  * Capability error-reporting, requirements "An unusable CVS root is named with the form to enter" and "Error dialogs
@@ -48,5 +55,43 @@ class CvsErrorDialogsTest {
             ),
             shown,
         )
+    }
+
+    @Test
+    @DisplayName("Wizard login failure is shown")
+    fun wizardLoginFailureIsShown() {
+        val failure = CvsException(AuthenticationException("Unknown host", UnknownHostException("cvs.example.org")), root)
+
+        var reported = false
+        onEdt { reported = SelectCvsElementStep.reportLoginFailure(failure) }
+
+        assertTrue(reported)
+        val (title, text) = shown.single()
+        assertEquals("CVS Login", title)
+        assertTrue(text.startsWith("The CVS server name cvs.example.org is not known."), text)
+
+        // Review focus: a login that left no error (the next attempt after a failed one) shows nothing.
+        shown.clear()
+        onEdt { reported = SelectCvsElementStep.reportLoginFailure(null) }
+        assertFalse(reported)
+        assertEquals(emptyList<Pair<String, String>>(), shown)
+    }
+
+    @Test
+    @DisplayName("Cancelled wizard login stays silent")
+    fun cancelledWizardLoginStaysSilent() {
+        var reported = true
+        onEdt { reported = SelectCvsElementStep.reportLoginFailure(CvsException("Authentication canceled", root)) }
+
+        assertFalse(reported)
+        assertEquals(emptyList<Pair<String, String>>(), shown)
+    }
+
+    @Test
+    @DisplayName("Repository tree failure is user-oriented")
+    fun repositoryTreeFailureIsUserOriented() {
+        onEdt { SelectCvsElementStep.showTreeError(VcsException("cvs server: cannot find module `x'")) }
+
+        assertEquals(listOf("CVS Error" to "The CVS server reported: cvs server: cannot find module `x'"), shown)
     }
 }
