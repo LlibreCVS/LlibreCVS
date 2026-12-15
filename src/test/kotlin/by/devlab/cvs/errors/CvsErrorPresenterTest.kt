@@ -341,6 +341,20 @@ class CvsErrorPresenterTest {
         assertEquals("IOException", CvsErrorPresenter.localText(IOException(" ")))
     }
 
+    @Test
+    @DisplayName("Test Connection failure after the login is not a refused login")
+    fun testConnectionFailureAfterTheLoginIsNotARefusedLogin() {
+        // Code review: the test command wraps its failures in an AuthenticationException although the login succeeded.
+        val serverError = VcsException("cvs [checkout aborted]: Permission denied")
+        val expected = "The CVS server reported: cvs [checkout aborted]: Permission denied Ask the CVS administrator for " +
+            "access to the repository."
+
+        assertEquals(expected, CvsErrorPresenter.testCommandFailure(AuthenticationException(serverError.message, serverError), root))
+        assertEquals(expected, CvsErrorPresenter.testCommandFailure(AuthenticationException(serverError.message, null), root))
+        val lost = CvsErrorPresenter.testCommandFailure(AuthenticationException("Connection reset", SocketException("Connection reset")), root)
+        assertTrue(lost.startsWith("The connection to the CVS server cvs.example.org was lost"), lost)
+    }
+
     private val form = ":pserver:user@host:/path/to/repository"
 
     @Test
