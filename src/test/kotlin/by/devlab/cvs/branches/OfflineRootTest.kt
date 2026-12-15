@@ -57,6 +57,12 @@ class OfflineRootTest {
         assertTrue(report!!.switched.isEmpty(), "${report.switched}")
         assertEquals(listOf(a.fileName.toString()), report.failed.map { it.first })
         assertTrue("did not run" in report.failed.single().second, report.failed.single().second)
+        // Scenario "Offline root is reported as offline" (capability error-reporting): the reason says what to do.
+        val reason = report.failed.single().second
+        for (part in listOf("the CVS root is in offline mode", "Toggle Offline Mode")) {
+            assertTrue(part in reason, "Offline root is reported as offline: $reason")
+        }
+        assertFalse("login failed" in reason, "Offline root is reported as offline: $reason")
         for (file in session.workingFiles(a)) assertEquals("", session.stickyTag(file), "sticky tag of $file")
     }
 

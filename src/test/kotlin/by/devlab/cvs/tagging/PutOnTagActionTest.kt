@@ -119,6 +119,10 @@ class PutOnTagActionTest {
                 assertEquals(NotificationType.ERROR, notification.type, notification.content)
                 assertNull(session.tagOf("action-error/one.txt", "TEST"))
             }
+            scenario("Put on Tag on an offline root is reported as offline") {
+                assertTrue("the CVS root is in offline mode" in notification.content, notification.content)
+                assertFalse("login failed" in notification.content, notification.content)
+            }
         } finally {
             settings.setOffline(false)
         }
