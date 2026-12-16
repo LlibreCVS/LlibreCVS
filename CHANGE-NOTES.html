@@ -1,3 +1,20 @@
+<h2>1.1.2</h2>
+<p>Released 2026-12-17.</p>
+<h3>A refused login asks for another password</h3>
+<p>A mistyped password could be a dead end: for many answers of a server that refuses a login, <b>Test Connection</b> showed an error, kept the wrong password and sent it again in every later test. Now every refused login of a <code>:pserver:</code> root opens the password prompt again.</p>
+<ul>
+<li><b>The prompt says why it is back</b>: it names the server, the user and the reason, for example "The CVS server cvs.example.org refused the login of user alice: Wrong password or unknown user."</li>
+<li><b>A refused password is forgotten.</b> If you cancel the prompt, the password is removed from the password file, and the next Test Connection asks for a password at once.</li>
+<li><b>Other failures keep the stored password</b>: for example, when the server cannot be reached or does not know the repository, the error is shown without a prompt.</li>
+<li><b>CVS commands, the Checkout and Import wizards and Browse CVS Repository</b> ask again in the same way. Background and branch operations ask again only after the standard refusal of a CVS server (<code>I HATE YOU</code>), as before; after any other refusal they fail and the stored password stays. In that case press <b>Test Connection</b> in the CVS root settings and enter the password there.</li>
+</ul>
+<h3>A wider File field in the Repository tab</h3>
+<p>The <b>File</b> field in the toolbar of the CVS <b>Repository</b> tab is now three times as wide, so that longer paths fit. When the toolbar has less room, the field narrows, down to its former width, and grows back when there is room again.</p>
+<h3>Fixes</h3>
+<ul>
+<li><b>CVS roots whose paths begin alike no longer share a password.</b> With <code>/cvs</code> and <code>/cvsroot</code> on one server, the first root could log in with the password of the second, and storing a password for the first deleted that of the second.</li>
+<li><b>The password prompt hides a password written into the CVS root</b>, as in <code>:pserver:user:password@host:/path</code>; until now it showed the root with the password.</li>
+</ul>
 <h2>1.1.1</h2>
 <p>Released 2026-12-16.</p>
 <h3>Find a changeset by file in the Repository tab</h3>
