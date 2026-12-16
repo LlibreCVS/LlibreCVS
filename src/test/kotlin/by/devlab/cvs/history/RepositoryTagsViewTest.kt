@@ -12,7 +12,6 @@ import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.actionSystem.ex.CustomComponentAction
 import com.intellij.openapi.actionSystem.impl.ActionToolbarImpl
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.ui.Splitter
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.FileStatus
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
@@ -47,6 +46,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.awt.BorderLayout
+import java.awt.Component
 import java.awt.Rectangle
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -286,13 +287,35 @@ class RepositoryTagsViewTest {
     @Test
     @DisplayName("File field is three times as wide")
     fun fileFieldIsThreeTimesAsWide() = onPanel { view ->
-        // The toolbar and its overflow popup each create a field of their own.
-        for (field in listOf(view.fileField, view.createFileField())) {
-            val tenColumns = SearchTextField(false).apply { textEditor.columns = 10 }
-            for (scale in listOf(1f, 2f)) {
-                for (each in listOf(field, tenColumns)) each.textEditor.font = each.textEditor.font.let { it.deriveFont(it.size2D * scale) }
+        for (scale in listOf(1, 2)) {
+            view.showToolbar(scale) { row ->
+                row.resize(row.leastWidth + 3 * row.tenColumns)
+                assertEquals(3 * row.tenColumns, row.field.width, "font scale $scale")
+            }
+            // The overflow popup creates a field of its own and gives it the width it asks for.
+            val inPopup = view.createFileField()
+            inPopup.textEditor.font = inPopup.textEditor.font.let { it.deriveFont(it.size2D * scale) }
+            inPopup.parent.apply { size = preferredSize }.doLayout()
+            assertEquals(3 * tenColumns(scale), inPopup.width, "in the popup, font scale $scale")
+        }
+    }
 
-                assertEquals(3 * tenColumns.preferredSize.width, field.preferredSize.width, "font scale $scale")
+    @Test
+    @DisplayName("File field shrinks and grows with the view")
+    fun fileFieldShrinksAndGrowsWithTheView() = onPanel { view ->
+        for (scale in listOf(1, 2)) {
+            view.showToolbar(scale) { row ->
+                val full = 2 * row.tenColumns
+                val narrower = listOf(full + 200, full + 10, full - 10, row.tenColumns, 10, 1, 0)
+                for (extra in narrower + narrower.reversed()) {
+                    row.resize(row.leastWidth + extra)
+
+                    val step = "font scale $scale, row ${row.width}, least ${row.leastWidth}"
+                    assertEquals(row.toolbar.components.toList(), row.visible(), step)
+                    assertEquals(minOf(row.width - row.leastWidth, full) + row.tenColumns, row.field.width, step)
+                    assertEquals(row.buttonsAtFirst, row.buttons(), step)
+                    assertEquals(row.ideSearch.preferredSize.width, row.ideSearch.width, step)
+                }
             }
         }
     }
@@ -300,17 +323,57 @@ class RepositoryTagsViewTest {
     @Test
     @DisplayName("Narrow toolbar keeps the other controls")
     fun narrowToolbarKeepsTheOtherControls() = onPanel { view ->
-        view.showToolbar { toolbar, ideSearch, resizeRow ->
-            val file = toolbar.components.single { UIUtil.findComponentOfType(it as JComponent, SearchTextField::class.java) != null }
-            fun visible() = toolbar.components.filter { toolbar.visibleArea().contains(it.bounds) }
-            val everything = toolbar.preferredSize.width + ideSearch.preferredSize.width
+        view.showToolbar(1) { row ->
+            for (missing in listOf(1, 60)) {
+                row.resize(row.leastWidth - missing)
 
-            resizeRow(everything + 20)
-            assertEquals(toolbar.components.toList(), visible(), "a wide view shows everything")
+                assertEquals(row.toolbar.components.toList() - row.file, row.visible(), "row ${row.width}, least ${row.leastWidth}")
+                assertEquals(row.buttonsAtFirst, row.buttons())
+                assertEquals(row.ideSearch.preferredSize.width, row.ideSearch.width)
+            }
+            row.resize(row.leastWidth)
+            assertTrue(row.file in row.visible(), "the field comes back when its least width fits")
+        }
+    }
 
-            resizeRow(everything - file.preferredSize.width / 2)
-            assertEquals(toolbar.components.toList() - file, visible(), "a narrow view hides the File field only")
-            assertEquals(ideSearch.preferredSize.width, ideSearch.width)
+    /** The laid-out row of the toolbar and the IDE's search field, with the font of the File field [scale] times as large. */
+    private class ToolbarRow(private val panel: JComponent, val toolbar: ActionToolbarImpl, val ideSearch: JComponent, scale: Int) {
+        val file = toolbar.components.single { UIUtil.findComponentOfType(it as JComponent, SearchTextField::class.java) != null } as JComponent
+        val field = checkNotNull(UIUtil.findComponentOfType(file, SearchTextField::class.java))
+        val tenColumns = tenColumns(scale)
+
+        init {
+            field.textEditor.font = field.textEditor.font.let { it.deriveFont(it.size2D * scale) }
+        }
+
+        /** The width of the row in which everything fits with a ten-column File field. */
+        val leastWidth: Int = run {
+            val label = checkNotNull(UIUtil.findComponentOfType(file, JLabel::class.java))
+            val gap = (file.layout as BorderLayout).hgap + file.insets.left + file.insets.right
+            (toolbar.components.toList() - file).sumOf { it.preferredSize.width } + toolbar.insets.left + toolbar.insets.right +
+                label.preferredSize.width + gap + tenColumns + ideSearch.preferredSize.width
+        }
+
+        val width: Int get() = toolbar.parent.width
+
+        val buttonsAtFirst = run { resize(leastWidth + 1000); buttons() }
+
+        fun visible(): List<Component> =
+            toolbar.components.filter { Rectangle(0, 0, toolbar.width, toolbar.height).contains(it.bounds) }
+
+        /** The places and sizes of everything on the toolbar but the File field. */
+        fun buttons(): List<Rectangle> = (toolbar.components.toList() - file).map { it.bounds }
+
+        /** Resizes the view until the row gets [width]. */
+        fun resize(width: Int) {
+            // The row gets a share of the view: it is above the list, beside the changed files. A pixel more for the view
+            // is at most one more for the row.
+            var missing = width - this.width
+            while (missing != 0) {
+                panel.setSize(panel.width + missing, 400)
+                panel.validate()
+                missing = width - this.width
+            }
         }
     }
 
@@ -333,19 +396,13 @@ class RepositoryTagsViewTest {
 
         val fileField = createFileField()
 
-        /** Runs [test] on the laid-out toolbar, the IDE's search field and a way to set the width of their common row. */
-        fun showToolbar(test: (ActionToolbarImpl, JComponent, (Int) -> Unit) -> Unit) {
+        /** Runs [test] on the laid-out toolbar row. */
+        fun showToolbar(fontScale: Int, test: (ToolbarRow) -> Unit) {
             val toolbar = UIUtil.findComponentsOfType(panel, ActionToolbarImpl::class.java).single { it.place == "CommittedChangesTree" }
             panel.addNotify()
             try {
                 PlatformTestUtil.waitForFuture(toolbar.updateActionsAsync())
-                test(toolbar, ideSearch) { width ->
-                    // The row is above the list, which shares the panel with the changed files.
-                    val splitter = checkNotNull(UIUtil.getParentOfType(Splitter::class.java, toolbar))
-                    panel.setSize(((width + splitter.dividerWidth) / splitter.proportion).toInt(), 400)
-                    toolbar.invalidate()
-                    panel.validate()
-                }
+                test(ToolbarRow(panel, toolbar, ideSearch, fontScale))
             } finally {
                 panel.removeNotify()
             }
@@ -375,8 +432,6 @@ class RepositoryTagsViewTest {
         fun changedFiles(): List<String> =
             VcsTreeModelData.all(changes).userObjects(Change::class.java).map { ChangesUtil.getFilePath(it).name }.sorted()
     }
-
-    private fun JComponent.visibleArea() = Rectangle(0, 0, width, height)
 
     private fun onPanel(test: (RepositoryView) -> Unit) = runInEdtAndWait {
         val panel = ProjectCommittedChangesPanel(project.get(), CvsCommittedChangesProvider(project.get()))
@@ -489,5 +544,12 @@ class RepositoryTagsViewTest {
 
     private companion object {
         const val CVSROOT = ":pserver:alice@localhost:/repo"
+
+        /** The width of an IDE search field of ten columns with a font [scale] times as large as the default. */
+        fun tenColumns(scale: Int): Int = SearchTextField(false).run {
+            textEditor.columns = 10
+            textEditor.font = textEditor.font.let { it.deriveFont(it.size2D * scale) }
+            preferredSize.width
+        }
     }
 }

@@ -17,6 +17,8 @@ import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
+import java.awt.Component
+import java.awt.Container
 import java.awt.Dimension
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -58,17 +60,12 @@ class ChangesetFileFilter(
      * and one component cannot be in both.
      */
     private fun createField(): JComponent {
-        val field = WideSearchField()
+        val field = SearchTextField(false)
         field.textEditor.document = document
         field.textEditor.columns = 10
         field.textEditor.toolTipText = "Show only changesets with a file whose name or path contains this text"
         field.textEditor.addActionListener { apply() }
-        return JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
-            isOpaque = false
-            border = JBUI.Borders.emptyLeft(4)
-            add(JBLabel("File:").apply { labelFor = field.textEditor }, BorderLayout.WEST)
-            add(field, BorderLayout.CENTER)
-        }
+        return FieldPanel(field)
     }
 
     /** Drops a text typed just before the panel was closed. */
@@ -146,9 +143,35 @@ class ChangesetFileFilter(
 
     override fun toString(): String = "File"
 
-    /** Three times as wide as its columns ask for: more columns would not widen the borders and icons, which differ by theme. */
-    private class WideSearchField : SearchTextField(false) {
-        override fun getPreferredSize(): Dimension = super.getPreferredSize().let { Dimension(3 * it.width, it.height) }
+    /**
+     * The label and [field], which is three times as wide as its columns ask for, or narrower, down to that width, when
+     * the toolbar's row has less room. The toolbar asks for the preferred width on every layout.
+     */
+    private class FieldPanel(private val field: SearchTextField) : JPanel(BorderLayout(JBUI.scale(4), 0)) {
+        init {
+            isOpaque = false
+            border = JBUI.Borders.emptyLeft(4)
+            add(JBLabel("File:").apply { labelFor = field.textEditor }, BorderLayout.WEST)
+            add(field, BorderLayout.CENTER)
+        }
+
+        override fun getPreferredSize(): Dimension {
+            val least = super.getPreferredSize()
+            val full = least.width + 2 * field.preferredSize.width
+            return Dimension(roomInRow()?.coerceIn(least.width, full) ?: full, least.height)
+        }
+
+        /** The width that the rest of the toolbar and its neighbours leave in their row; null before the row is laid out. */
+        private fun roomInRow(): Int? {
+            val toolbar = parent ?: return null
+            val row = toolbar.parent?.takeIf { it.width > 0 } ?: return null
+            return row.width - widthWithout(row, toolbar) - widthWithout(toolbar, this)
+        }
+
+        /** The width that [container] needs for its borders and all its visible components but [excluded]. */
+        private fun widthWithout(container: Container, excluded: Component): Int =
+            container.insets.let { it.left + it.right } +
+                container.components.filter { it !== excluded && it.isVisible }.sumOf { it.preferredSize.width }
     }
 
     private inner class FieldAction : DumbAwareAction(), CustomComponentAction {
