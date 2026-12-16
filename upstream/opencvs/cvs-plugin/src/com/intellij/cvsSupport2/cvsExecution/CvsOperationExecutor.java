@@ -19,6 +19,7 @@ import by.devlab.cvs.errors.CvsErrorPresenter;
 import com.intellij.CvsBundle;
 import com.intellij.cvsSupport2.CvsResultEx;
 import com.intellij.cvsSupport2.config.CvsConfiguration;
+import com.intellij.cvsSupport2.cvshandlers.CommandCvsHandler;
 import com.intellij.cvsSupport2.cvshandlers.CvsHandler;
 import com.intellij.cvsSupport2.ui.CvsTabbedWindow;
 import com.intellij.openapi.Disposable;
@@ -81,6 +82,8 @@ public class CvsOperationExecutor {
 
   public void performActionSync(final CvsHandler handler, final CvsOperationExecutorCallback callback) {
     final CvsTabbedWindow tabbedWindow = myIsQuietOperation ? null : openTabbedWindow(handler);
+    // LibreCVS upstream-patch: the login of a quiet operation asks for the password less readily.
+    if (handler instanceof CommandCvsHandler) ((CommandCvsHandler)handler).setQuiet(myIsQuietOperation);
 
     final AtomicBoolean finishInvoked = new AtomicBoolean();
     // LibreCVS upstream-patch: the command counts as running for root discovery until one of the exit paths below ends

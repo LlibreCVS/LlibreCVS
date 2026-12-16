@@ -33,6 +33,7 @@ public class LoginPerformer {
   private final Collection<? extends CvsEnvironment> myRoots;
   private final Consumer<? super VcsException> myExceptionConsumer;
   private boolean myForceCheck;
+  private boolean myQuiet;
 
   public LoginPerformer(final Project project, Collection<? extends CvsEnvironment> roots, Consumer<? super VcsException> exceptionConsumer) {
     myProject = project;
@@ -45,6 +46,11 @@ public class LoginPerformer {
     myForceCheck = forceCheck;
   }
 
+  /** LibreCVS upstream-patch: see {@link CvsLoginWorker#setQuiet}. */
+  public void setQuiet(boolean quiet) {
+    myQuiet = quiet;
+  }
+
   public boolean loginAll() {
     return loginAll(true);
   }
@@ -52,6 +58,7 @@ public class LoginPerformer {
   public boolean loginAll(final boolean goOffline) {
     for (CvsEnvironment root : myRoots) {
       final CvsLoginWorker worker = root.getLoginWorker(myProject);
+      worker.setQuiet(myQuiet);
 
       try {
         final ThreeState checkResult = checkLoginWorker(worker, myForceCheck);

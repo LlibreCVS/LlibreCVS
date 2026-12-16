@@ -30,4 +30,11 @@ public interface CvsLoginWorker {
   ThreeState silentLogin(boolean forceCheck) throws AuthenticationException;
 
   void goOffline();
+
+  /**
+   * LibreCVS upstream-patch: a worker of a quiet operation (a background read) does not ask for the password in cases
+   * where it did not before.
+   */
+  default void setQuiet(boolean quiet) {
+  }
 }

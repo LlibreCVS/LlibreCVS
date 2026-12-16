@@ -32,6 +32,7 @@ import com.intellij.openapi.util.io.FileUtil;
 import org.jetbrains.annotations.Nullable;
 import org.netbeans.lib.cvsclient.connection.AuthenticationException;
 import org.netbeans.lib.cvsclient.connection.IConnection;
+import org.netbeans.lib.cvsclient.connection.LoginRefusedException;
 import org.netbeans.lib.cvsclient.connection.PServerPasswordScrambler;
 import org.netbeans.lib.cvsclient.connection.UnknownUserException;
 
@@ -51,8 +52,10 @@ public class PServerLoginProviderImpl extends PServerLoginProvider {
   }
 
   @Nullable
-  private static String requestForPassword(String cvsRoot) {
-    final String password = Messages.showPasswordDialog(CvsBundle.message("prompt.text.enter.password.for.cvs.root", cvsRoot), CvsBundle.message("prompt.title.enter.password.for.cvs.root"));
+  private static String requestForPassword(String cvsRoot, @Nullable String refusal) {
+    // LibreCVS upstream-patch: a repeated prompt says first why it is back; a password in the root is hidden.
+    final String text = CvsBundle.message("prompt.text.enter.password.for.cvs.root", CvsErrorPresenter.rootWithoutPassword(cvsRoot));
+    final String password = Messages.showPasswordDialog(refusal == null ? text : refusal + "\n" + text, CvsBundle.message("prompt.title.enter.password.for.cvs.root"));
     return password != null ? PServerPasswordScrambler.getInstance().scramble(password) : null;
   }
 
@@ -62,8 +65,18 @@ public class PServerLoginProviderImpl extends PServerLoginProvider {
   }
 
   private static class PServerLoginWorker extends CvsLoginWorkerImpl<PServerCvsSettings> {
+    // LibreCVS upstream-patch: why the server refused the last login (for the prompt), and whether other refusals than a
+    // wrong password are errors instead of a prompt.
+    private String myRefusal;
+    private boolean myQuiet;
+
     private PServerLoginWorker(final Project project, final PServerCvsSettings settings) {
       super(project, settings);
+    }
+
+    @Override
+    public void setQuiet(boolean quiet) {
+      myQuiet = quiet;
     }
 
     @Override
@@ -83,7 +96,12 @@ public class PServerLoginProviderImpl extends PServerLoginProvider {
         mySettings.setOffline(false);
       }
       catch (UnknownUserException e) {
-        throw new SolveableAuthenticationException(e.getMessage(), e);
+        throw refused(e);
+      }
+      catch (LoginRefusedException e) {
+        // LibreCVS upstream-patch: every refused login asks for another password, not only "I HATE YOU".
+        if (myQuiet) throw e;
+        throw refused(e);
       }
       finally {
         try {
@@ -95,10 +113,15 @@ public class PServerLoginProviderImpl extends PServerLoginProvider {
       }
     }
 
+    private SolveableAuthenticationException refused(AuthenticationException e) {
+      myRefusal = CvsErrorPresenter.INSTANCE.loginRefused(e, mySettings.getCvsRootAsString());
+      return new SolveableAuthenticationException(e.getMessage(), e);
+    }
+
     @Override
     public boolean promptForPassword() {
       final String cvsRoot = mySettings.getCvsRootAsString();
-      final String password = requestForPassword(cvsRoot);
+      final String password = requestForPassword(cvsRoot, myRefusal);
       if (password == null) return false;
       try {
         removeAllPasswordsForThisCvsRootFromPasswordFile(cvsRoot);
@@ -118,6 +141,18 @@ public class PServerLoginProviderImpl extends PServerLoginProvider {
 
     @Override
     protected void clearOldCredentials() {
+      // LibreCVS upstream-patch: the refused password also leaves the password file, so that it is not sent again after
+      // a cancelled prompt. A password somebody stored in the meantime stays.
+      final String cvsRoot = mySettings.getCvsRootAsString();
+      final String stored = getPassword(cvsRoot);
+      if (stored != null && stored.equals(mySettings.PASSWORD)) {
+        try {
+          removeAllPasswordsForThisCvsRootFromPasswordFile(cvsRoot);
+        }
+        catch (IOException e) {
+          LOG.warn("Cannot remove a refused password from the password file", e);
+        }
+      }
       mySettings.releasePassword();
     }
   }
@@ -129,7 +164,9 @@ public class PServerLoginProviderImpl extends PServerLoginProvider {
     if (!passFile.isFile()) {
       return;
     }
-    final List<String> lines = CvsFileUtil.readLinesFrom(passFile, cvsRoot);
+    // LibreCVS upstream-patch: only the lines of this root, not those of a root whose text starts with it.
+    final List<String> lines = CvsFileUtil.readLinesFrom(passFile);
+    lines.removeIf(line -> passwordOf(line, cvsRoot) != null);
     try {
       CvsFileUtil.storeLines(lines, passFile, "\n");
     }
@@ -173,16 +210,21 @@ public class PServerLoginProviderImpl extends PServerLoginProvider {
   private static String findPasswordIn(BufferedReader reader, String config) throws IOException {
     String line;
     while ((line = reader.readLine()) != null) {
-      final int position = line.indexOf(config);
-      if (position == -1) {
-        continue;
-      }
-      final String result = line.substring(position + config.length());
-      if (result.isEmpty()) {
-        continue;
-      }
-      return result.substring(1);
+      final String password = passwordOf(line, config);
+      if (password != null) return password;
     }
     return null;
+  }
+
+  /**
+   * LibreCVS upstream-patch: the password a line of the password file holds for the root, or null when it is the line of
+   * another root; the root's text can also be the beginning of another root.
+   */
+  @Nullable
+  private static String passwordOf(String line, String cvsRoot) {
+    final int position = line.indexOf(cvsRoot);
+    if (position == -1) return null;
+    final String rest = line.substring(position + cvsRoot.length());
+    return !rest.isEmpty() && Character.isWhitespace(rest.charAt(0)) ? rest.substring(1) : null;
   }
 }

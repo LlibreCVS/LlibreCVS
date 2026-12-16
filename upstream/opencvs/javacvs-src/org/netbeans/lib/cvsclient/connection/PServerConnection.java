@@ -23,6 +23,7 @@ import org.netbeans.lib.cvsclient.util.BugLog;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 /**
  * Implements a connection to a pserver. See the cvs documents for more
@@ -51,6 +52,9 @@ public final class PServerConnection
   @NonNls private static final String ENCODED_PASSWORD_OUTPUT_MESSAGE = "@encodedPassword@";
   @NonNls private static final String SUCCESS_MESSAGE = "I LOVE YOU";
   @NonNls private static final String FAILED_MESSAGE = "I HATE YOU";
+  // LibreCVS upstream-patch: what an error answer is about when a new password cannot help.
+  private static final Pattern NOT_ABOUT_LOGIN =
+    Pattern.compile("repository|CVSROOT|allow-root|protocol|configuration| aborted]", Pattern.CASE_INSENSITIVE);
   // Setup ==================================================================
 
   public PServerConnection(ConnectionSettings connectionSettings,
@@ -199,9 +203,13 @@ public final class PServerConnection
         throw new UnknownUserException(JavaCvsSrcBundle.message("wrong.password.or.unknown.user.error.message"));
       }
 
+      // LibreCVS upstream-patch: a refused login is told from the other failures, so that the caller can ask for
+      // another password.
+      final boolean refused = isLoginRefused(response);
       response = removePrefix(response, "error ");
       response = removePrefix(response, "E ");
-      throw new AuthenticationException(JavaCvsSrcBundle.message("authentication.failed.error.message", response));
+      final String message = JavaCvsSrcBundle.message("authentication.failed.error.message", response);
+      throw refused ? new LoginRefusedException(message) : new AuthenticationException(message);
     }
     catch (ConnectException ex) {
       throw new AuthenticationException(JavaCvsSrcBundle.message("cannot.connect.to.host.error.message",
@@ -297,6 +305,16 @@ public final class PServerConnection
   }
 
   // Utils ==================================================================
+
+  /**
+   * LibreCVS upstream-patch: whether a login answer other than {@link #FAILED_MESSAGE} refuses the user or the password.
+   * Every {@code error} or {@code E} answer does, unless it names another reason; an answer of another form does not
+   * come from a CVS server.
+   */
+  private static boolean isLoginRefused(String response) {
+    if (!response.startsWith("error ") && !response.startsWith("E ")) return false;
+    return response.contains("no such user") || !NOT_ABOUT_LOGIN.matcher(response).find();
+  }
 
   private static String removePrefix(String response, @NonNls String prefix) {
     if (response.length() > prefix.length()

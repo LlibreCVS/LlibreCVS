@@ -82,6 +82,7 @@ public class CommandCvsHandler extends CvsHandler {
   private final boolean myCanBeCanceled;
   protected boolean myIsCanceled = false;
   private PerformInBackgroundOption myBackgroundOption;
+  private boolean myQuiet;
 
   public CommandCvsHandler(String title, CvsOperation cvsOperation, boolean canBeCanceled) {
     this(title, cvsOperation, FileSetToBeUpdated.EMPTY, canBeCanceled);
@@ -107,6 +108,11 @@ public class CommandCvsHandler extends CvsHandler {
                            final PerformInBackgroundOption backgroundOption) {
     this(title, operation, files);
     myBackgroundOption = backgroundOption;
+  }
+
+  /** LibreCVS upstream-patch: the executor runs this handler as a quiet operation (see {@code CvsLoginWorker.setQuiet}). */
+  public void setQuiet(boolean quiet) {
+    myQuiet = quiet;
   }
 
   @Override
@@ -437,6 +443,7 @@ public class CommandCvsHandler extends CvsHandler {
 
     final LoginPerformer performer = new LoginPerformer(project, allRoots, e -> myErrorMessageProcessor.addError(e));
     performer.setForceCheck(true);
+    performer.setQuiet(myQuiet);
     final boolean loggedIn = performer.loginAll();
     // LibreCVS upstream-patch: an offline root answers "no" without an error and the command never starts; that is an
     // error of the command, which each caller shows the way it shows any of its errors.

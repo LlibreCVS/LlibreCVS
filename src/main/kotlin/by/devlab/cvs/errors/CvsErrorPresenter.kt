@@ -37,6 +37,7 @@ object CvsErrorPresenter {
 
     private const val ROOT_FORM = ":pserver:user@host:/path/to/repository"
     private const val MAX_DEPTH = 10
+    private val LINE_BREAK = Regex("""\s*\R\s*""")
     private const val LOGIN_CANCELLED_MESSAGE = "Authentication canceled"
     private val SERVER_MESSAGE = Regex("""^cvs( \[[a-z]+ aborted]| [a-z]+)?: """)
 
@@ -71,8 +72,8 @@ object CvsErrorPresenter {
                 " is not known. Check the network or VPN and the host name of the CVS root."
             Kind.CONNECTION_LOST -> "The connection to $toServer was lost during the operation. Files already " +
                 "processed stay as they are. Repeat the operation."
-            Kind.LOGIN_REFUSED -> server + " refused the login" + (target.user?.let { " of user $it" } ?: "") +
-                ": ${libraryText(matched)}. Repeat the operation and enter the password again."
+            Kind.LOGIN_REFUSED -> refusalText(server, target, matched) +
+                " Repeat the operation and enter the password again."
             Kind.LOGIN_CANCELLED -> (if (target.host == null) "The login" else "The login to ${target.host}") +
                 " was cancelled. If the CVS root is now offline, turn offline mode off with VCS > CVS > Toggle " +
                 "Offline Mode."
@@ -84,6 +85,16 @@ object CvsErrorPresenter {
             }
             Kind.OTHER -> ownText(error)
         })
+    }
+
+    private fun refusalText(server: String, target: Target, refusal: Throwable): String =
+        server + " refused the login" + (target.user?.let { " of user $it" } ?: "") + ": ${libraryText(refusal)}."
+
+    /** One line for the password prompt that opens again: the server refused the login of [cvsRoot], and why. */
+    fun loginRefused(refusal: AuthenticationException, cvsRoot: String): String {
+        val target = Target.of(cvsRoot)
+        val server = if (target.host == null) "The CVS server" else "The CVS server ${target.host}"
+        return hide(cvsRoot, refusalText(server, target, refusal).replace(LINE_BREAK, " "))
     }
 
     /**
