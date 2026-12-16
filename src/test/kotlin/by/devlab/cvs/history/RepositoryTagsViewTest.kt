@@ -12,6 +12,7 @@ import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.actionSystem.ex.CustomComponentAction
 import com.intellij.openapi.actionSystem.impl.ActionToolbarImpl
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.ui.Splitter
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.FileStatus
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
@@ -46,6 +47,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.awt.Rectangle
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -281,6 +283,37 @@ class RepositoryTagsViewTest {
         )
     }
 
+    @Test
+    @DisplayName("File field is three times as wide")
+    fun fileFieldIsThreeTimesAsWide() = onPanel { view ->
+        // The toolbar and its overflow popup each create a field of their own.
+        for (field in listOf(view.fileField, view.createFileField())) {
+            val tenColumns = SearchTextField(false).apply { textEditor.columns = 10 }
+            for (scale in listOf(1f, 2f)) {
+                for (each in listOf(field, tenColumns)) each.textEditor.font = each.textEditor.font.let { it.deriveFont(it.size2D * scale) }
+
+                assertEquals(3 * tenColumns.preferredSize.width, field.preferredSize.width, "font scale $scale")
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("Narrow toolbar keeps the other controls")
+    fun narrowToolbarKeepsTheOtherControls() = onPanel { view ->
+        view.showToolbar { toolbar, ideSearch, resizeRow ->
+            val file = toolbar.components.single { UIUtil.findComponentOfType(it as JComponent, SearchTextField::class.java) != null }
+            fun visible() = toolbar.components.filter { toolbar.visibleArea().contains(it.bounds) }
+            val everything = toolbar.preferredSize.width + ideSearch.preferredSize.width
+
+            resizeRow(everything + 20)
+            assertEquals(toolbar.components.toList(), visible(), "a wide view shows everything")
+
+            resizeRow(everything - file.preferredSize.width / 2)
+            assertEquals(toolbar.components.toList() - file, visible(), "a narrow view hides the File field only")
+            assertEquals(ideSearch.preferredSize.width, ideSearch.width)
+        }
+    }
+
     /** A real Repository panel of the CVS provider and its two search fields. */
     private class RepositoryView(private val panel: JComponent) {
         val browser = checkNotNull(UIUtil.findComponentOfType(panel, CommittedChangesTreeBrowser::class.java))
@@ -299,6 +332,24 @@ class RepositoryTagsViewTest {
             ?: error("no File field on the Repository toolbar")
 
         val fileField = createFileField()
+
+        /** Runs [test] on the laid-out toolbar, the IDE's search field and a way to set the width of their common row. */
+        fun showToolbar(test: (ActionToolbarImpl, JComponent, (Int) -> Unit) -> Unit) {
+            val toolbar = UIUtil.findComponentsOfType(panel, ActionToolbarImpl::class.java).single { it.place == "CommittedChangesTree" }
+            panel.addNotify()
+            try {
+                PlatformTestUtil.waitForFuture(toolbar.updateActionsAsync())
+                test(toolbar, ideSearch) { width ->
+                    // The row is above the list, which shares the panel with the changed files.
+                    val splitter = checkNotNull(UIUtil.getParentOfType(Splitter::class.java, toolbar))
+                    panel.setSize(((width + splitter.dividerWidth) / splitter.proportion).toInt(), 400)
+                    toolbar.invalidate()
+                    panel.validate()
+                }
+            } finally {
+                panel.removeNotify()
+            }
+        }
 
         fun load(vararg lists: CvsChangeList) = browser.setItems(lists.toList(), CommittedChangesBrowserUseCase.COMMITTED)
 
@@ -324,6 +375,8 @@ class RepositoryTagsViewTest {
         fun changedFiles(): List<String> =
             VcsTreeModelData.all(changes).userObjects(Change::class.java).map { ChangesUtil.getFilePath(it).name }.sorted()
     }
+
+    private fun JComponent.visibleArea() = Rectangle(0, 0, width, height)
 
     private fun onPanel(test: (RepositoryView) -> Unit) = runInEdtAndWait {
         val panel = ProjectCommittedChangesPanel(project.get(), CvsCommittedChangesProvider(project.get()))

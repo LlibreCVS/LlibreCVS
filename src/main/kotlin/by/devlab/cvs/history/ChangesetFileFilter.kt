@@ -17,6 +17,7 @@ import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
+import java.awt.Dimension
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import javax.swing.JComponent
@@ -57,7 +58,7 @@ class ChangesetFileFilter(
      * and one component cannot be in both.
      */
     private fun createField(): JComponent {
-        val field = SearchTextField(false)
+        val field = WideSearchField()
         field.textEditor.document = document
         field.textEditor.columns = 10
         field.textEditor.toolTipText = "Show only changesets with a file whose name or path contains this text"
@@ -144,6 +145,11 @@ class ChangesetFileFilter(
     override fun appendFilterBase(changeLists: List<CommittedChangeList>) = Unit
 
     override fun toString(): String = "File"
+
+    /** Three times as wide as its columns ask for: more columns would not widen the borders and icons, which differ by theme. */
+    private class WideSearchField : SearchTextField(false) {
+        override fun getPreferredSize(): Dimension = super.getPreferredSize().let { Dimension(3 * it.width, it.height) }
+    }
 
     private inner class FieldAction : DumbAwareAction(), CustomComponentAction {
         override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
