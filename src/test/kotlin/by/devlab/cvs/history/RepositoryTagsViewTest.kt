@@ -1,5 +1,6 @@
 package by.devlab.cvs.history
 
+import by.devlab.vcs.FakeWorkingCopy
 import com.intellij.cvsSupport2.changeBrowser.CvsChangeList
 import com.intellij.cvsSupport2.changeBrowser.CvsCommittedChangesProvider
 import com.intellij.cvsSupport2.config.CvsApplicationLevelConfiguration
@@ -7,26 +8,40 @@ import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.Presentation
+import com.intellij.openapi.actionSystem.ex.CustomComponentAction
 import com.intellij.openapi.actionSystem.impl.ActionToolbarImpl
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.FileStatus
+import com.intellij.openapi.vcs.ProjectLevelVcsManager
+import com.intellij.openapi.vcs.VcsDirectoryMapping
+import com.intellij.openapi.vcs.changes.Change
+import com.intellij.openapi.vcs.changes.ChangesUtil
 import com.intellij.openapi.vcs.changes.committed.ChangeListFilteringStrategy
 import com.intellij.openapi.vcs.changes.committed.CommittedChangeListDecorator
 import com.intellij.openapi.vcs.changes.committed.CommittedChangeListsListener
+import com.intellij.openapi.vcs.changes.committed.CommittedChangesBrowserUseCase
+import com.intellij.openapi.vcs.changes.committed.CommittedChangesFilterComponent
 import com.intellij.openapi.vcs.changes.committed.CommittedChangesFilterKey
+import com.intellij.openapi.vcs.changes.committed.CommittedChangesTreeBrowser
 import com.intellij.openapi.vcs.changes.committed.DecoratorManager
 import com.intellij.openapi.vcs.changes.committed.ProjectCommittedChangesPanel
-import com.intellij.ui.PopupHandler
-import com.intellij.util.ui.UIUtil
-import com.intellij.testFramework.runInEdtAndWait
-import java.util.function.Function
-import javax.swing.JComponent
-import com.intellij.ui.JBColor
+import com.intellij.openapi.vcs.changes.ui.ChangesTree
+import com.intellij.openapi.vcs.changes.ui.VcsTreeModelData
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.junit5.fixture.tempPathFixture
+import com.intellij.testFramework.runInEdtAndWait
+import com.intellij.ui.JBColor
+import com.intellij.ui.PopupHandler
+import com.intellij.ui.SearchTextField
+import com.intellij.util.ui.UIUtil
+import com.intellij.util.ui.tree.TreeUtil
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -34,6 +49,13 @@ import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.function.Function
+import javax.swing.JComponent
+import javax.swing.JLabel
+import javax.swing.JTree
+import javax.swing.tree.DefaultMutableTreeNode
 
 /**
  * Capability repository-tags, requirements "Tags column" and "Changed files show the tags of their revision" (design
@@ -160,6 +182,165 @@ class RepositoryTagsViewTest {
         }
     }
 
+    @Test
+    @DisplayName("File field finds changesets by file name or path")
+    fun fileFieldFindsChangesetsByFileNameOrPath() = onPanel { view ->
+        view.load(
+            changeset(file("m/billing/InvoiceForm/App.jsp", "1.2"), message = "billing"),
+            changeset(file("m/Other.txt", "1.3"), message = "other"),
+        )
+        // Mapped after the panel opened, so that the panel reads no tags from a server that does not exist.
+        mapModuleTo("web")
+
+        for (text in listOf("app.jsp", "billing/InvoiceForm", " billing\\invoiceform ", "m/billing", "/web/billing/")) {
+            view.typeFile("")
+            view.awaitShown("billing", "other")
+            view.typeFile(text)
+            view.awaitShown("billing")
+        }
+        view.typeFile("web/other")
+        view.awaitShown("other")
+        view.typeFile("nowhere.txt")
+        view.awaitShown()
+
+        // A toolbar too narrow for the field shows it once more in its overflow popup: another field with the same text.
+        val inPopup = view.createFileField()
+        assertNotSame(view.fileField, inPopup)
+        assertEquals("nowhere.txt", inPopup.text)
+        inPopup.textEditor.text = "app.jsp"
+        assertEquals("app.jsp", view.fileField.text)
+        view.awaitShown("billing")
+    }
+
+    @Test
+    @DisplayName("File field works together with the IDE's search")
+    fun fileFieldWorksTogetherWithTheIdeSearch() = onPanel { view ->
+        view.load(
+            changeset(file("m/a.txt", "1.2"), message = "login fix"),
+            changeset(file("m/a.txt", "1.3"), message = "report"),
+            changeset(file("m/b.txt", "1.2"), message = "login page"),
+        )
+
+        view.typeIdeSearch("login")
+        view.awaitShown("login fix", "login page")
+        view.typeFile("a.txt")
+        view.awaitShown("login fix")
+        view.typeIdeSearch("")
+        view.awaitShown("login fix", "report")
+        view.typeIdeSearch("login")
+        view.awaitShown("login fix")
+        view.typeFile("")
+        view.awaitShown("login fix", "login page")
+    }
+
+    @Test
+    @DisplayName("Clearing the File field restores the list")
+    fun clearingTheFileFieldRestoresTheList() = onPanel { view ->
+        view.load(changeset(file("m/a.txt", "1.2"), message = "a"), changeset(file("m/b.txt", "1.2"), message = "b"))
+
+        for (empty in listOf("", "  ")) {
+            view.typeFile("a.txt")
+            // Enter applies the text without the delay.
+            view.fileField.textEditor.postActionEvent()
+            assertEquals(listOf("a"), view.shown())
+            view.typeFile(empty)
+            view.awaitShown("a", "b")
+        }
+    }
+
+    @Test
+    @DisplayName("Newly loaded changesets are filtered")
+    fun newlyLoadedChangesetsAreFiltered() = onPanel { view ->
+        view.load(changeset(file("m/a.txt", "1.2"), message = "a2"), changeset(file("m/b.txt", "1.2"), message = "b2"))
+        view.typeFile("a.txt")
+        view.awaitShown("a2")
+
+        view.load(changeset(file("m/a.txt", "1.3"), message = "a3"), changeset(file("m/b.txt", "1.3"), message = "b3"))
+        assertEquals(listOf("a3"), view.shown())
+
+        view.browser.append(
+            listOf(changeset(file("m/a.txt", "1.4"), message = "a4"), changeset(file("m/b.txt", "1.4"), message = "b4"))
+        )
+        assertEquals(listOf("a3", "a4"), view.shown())
+    }
+
+    @Test
+    @DisplayName("Found changeset shows all its files")
+    fun foundChangesetShowsAllItsFiles() = onPanel { view ->
+        view.load(
+            changeset(file("m/a.txt", "1.2"), file("m/b.txt", "1.2"), message = "both"),
+            changeset(file("m/c.txt", "1.2"), message = "c"),
+        )
+        view.typeFile("a.txt")
+        view.awaitShown("both")
+
+        TreeUtil.selectNode(view.tree, view.nodes().single())
+
+        PlatformTestUtil.waitWithEventsDispatching(
+            { "changed files: ${view.changedFiles()}" }, { view.changedFiles() == listOf("a.txt", "b.txt") }, 10,
+        )
+    }
+
+    /** A real Repository panel of the CVS provider and its two search fields. */
+    private class RepositoryView(private val panel: JComponent) {
+        val browser = checkNotNull(UIUtil.findComponentOfType(panel, CommittedChangesTreeBrowser::class.java))
+        val tree: JTree = UIUtil.findComponentsOfType(panel, JTree::class.java).single { it.javaClass.simpleName == "ChangesBrowserTree" }
+        private val changes = checkNotNull(UIUtil.findComponentOfType(panel, ChangesTree::class.java))
+        private val ideSearch = checkNotNull(UIUtil.findComponentOfType(panel, CommittedChangesFilterComponent::class.java))
+
+        /** The search field of the toolbar action labelled File; a headless toolbar does not lay its components out. */
+        fun createFileField(): SearchTextField = UIUtil.findComponentsOfType(panel, ActionToolbarImpl::class.java)
+            .single { it.place == "CommittedChangesTree" }
+            .let { toolbar -> (toolbar.actionGroup as DefaultActionGroup).getChildActionsOrStubs().toList() }
+            .filterIsInstance<CustomComponentAction>()
+            .map { it.createCustomComponent(Presentation(), "CommittedChangesTree") }
+            .firstOrNull { component -> UIUtil.findComponentsOfType(component, JLabel::class.java).any { it.text == "File:" } }
+            ?.let { UIUtil.findComponentOfType(it, SearchTextField::class.java) }
+            ?: error("no File field on the Repository toolbar")
+
+        val fileField = createFileField()
+
+        fun load(vararg lists: CvsChangeList) = browser.setItems(lists.toList(), CommittedChangesBrowserUseCase.COMMITTED)
+
+        fun typeFile(text: String) {
+            fileField.textEditor.text = text
+        }
+
+        fun typeIdeSearch(text: String) {
+            ideSearch.setFilter(text)
+            ideSearch.filter()
+        }
+
+        fun nodes(): List<DefaultMutableTreeNode> =
+            TreeUtil.treeNodeTraverser(tree.model.root as DefaultMutableTreeNode).filterIsInstance<DefaultMutableTreeNode>()
+                .filter { it.userObject is CvsChangeList }
+
+        /** The comments of the changesets in the list, sorted. */
+        fun shown(): List<String> = nodes().map { (it.userObject as CvsChangeList).comment }.sorted()
+
+        fun awaitShown(vararg comments: String) =
+            PlatformTestUtil.waitWithEventsDispatching({ "shown: ${shown()}, not ${comments.toList()}" }, { shown() == comments.toList() }, 10)
+
+        fun changedFiles(): List<String> =
+            VcsTreeModelData.all(changes).userObjects(Change::class.java).map { ChangesUtil.getFilePath(it).name }.sorted()
+    }
+
+    private fun onPanel(test: (RepositoryView) -> Unit) = runInEdtAndWait {
+        val panel = ProjectCommittedChangesPanel(project.get(), CvsCommittedChangesProvider(project.get()))
+        try {
+            test(RepositoryView(panel))
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    /** Checks the module `m` of the changesets' repository out as [folder] of the project (administrative files only). */
+    private fun mapModuleTo(folder: String) {
+        val copy = FakeWorkingCopy.write(Files.createDirectories(Path.of(project.get().basePath!!, folder)), CVSROOT, "m")
+        val directory = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(copy))
+        ProjectLevelVcsManager.getInstance(project.get()).setDirectoryMappings(listOf(VcsDirectoryMapping(directory.path, "CVS")))
+    }
+
     /** The action group of the context menu the platform installed on the changeset tree of [panel]. */
     private fun treePopupGroup(panel: JComponent): ActionGroup {
         for (tree in UIUtil.findComponentsOfType(panel, JComponent::class.java)) {
@@ -225,13 +406,13 @@ class RepositoryTagsViewTest {
     private fun root(changeset: CvsChangeList): String = changeset.environment.cvsRootAsString
 
     /** A changeset of [files] read from the stream format of the committed-changes cache. */
-    private fun changeset(vararg files: File): CvsChangeList {
+    private fun changeset(vararg files: File, message: String = "message"): CvsChangeList {
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { out ->
             out.writeLong(0L)
             out.writeLong(0L)
             out.writeLong(1L)
-            out.writeUTF("message")
+            out.writeUTF(message)
             out.writeUTF("alice")
             out.writeUTF("m")
             out.writeInt(files.size)
@@ -249,7 +430,11 @@ class RepositoryTagsViewTest {
             }
         }
         val environment = CvsApplicationLevelConfiguration.createNewConfiguration(CvsApplicationLevelConfiguration.getInstance())
-            .apply { CVS_ROOT = ":pserver:alice@localhost:/repo" }
+            .apply { CVS_ROOT = CVSROOT }
         return CvsChangeList(project.get(), environment, null, DataInputStream(bytes.toByteArray().inputStream()))
+    }
+
+    private companion object {
+        const val CVSROOT = ":pserver:alice@localhost:/repo"
     }
 }

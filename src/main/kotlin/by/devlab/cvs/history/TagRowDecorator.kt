@@ -77,12 +77,13 @@ class TagRowDecorator(private val project: Project) : CommittedChangeListDecorat
          * whenever tags change, and a tag read for the panel's [location] (for every CVS root of the project when it
          * is null); the panel registers its roots so that their history loads read tags, until it is disposed. Copy File
          * List is a popup action of the panel: the platform puts popup actions into the changeset context menu right
-         * after the CommittedChangesToolbar group, and not into the toolbar.
+         * after the CommittedChangesToolbar group, and not into the toolbar. The File search field is a toolbar action.
          */
         @JvmStatic
         fun install(project: Project, manager: DecoratorManager, location: RepositoryLocation?): VcsCommittedViewAuxiliary {
             val tags = RepositoryTags.getInstance(project)
-            val locations = if (location is CvsRepositoryLocation) listOf(location) else projectLocations(project)
+            val findLocations = { if (location is CvsRepositoryLocation) listOf(location) else projectLocations(project) }
+            val locations = findLocations()
             val roots = locations.map { it.environment.cvsRootAsString }
             val decorator = TagRowDecorator(project)
             val listening = Disposer.newDisposable("LibreCVS Repository tags panel")
@@ -95,13 +96,18 @@ class TagRowDecorator(private val project: Project) : CommittedChangeListDecorat
             manager.install(decorator)
             roots.forEach(tags::panelOpened)
             locations.filterNot { it.environment.isOffline }.forEach { tags.reload(it.environment, it.moduleName) }
+            // Asks for the locations again on each search: a root may be mapped while the panel is open.
+            val fileFilter = ChangesetFileFilter(project.basePath, findLocations)
+            manager.setFilteringStrategy(fileFilter)
             val popupActions = listOfNotNull(ActionManager.getInstance().getAction("LibreCVS.CopyFileList"))
             return VcsCommittedViewAuxiliary(popupActions, {
                 closed.set(true)
                 manager.remove(decorator)
+                fileFilter.dispose()
+                manager.removeFilteringStrategy(ChangesetFileFilter.KEY)
                 Disposer.dispose(listening)
                 roots.forEach(tags::panelClosed)
-            }, emptyList())
+            }, listOf(fileFilter.action))
         }
 
         /** The repository locations of the project's CVS roots. */
