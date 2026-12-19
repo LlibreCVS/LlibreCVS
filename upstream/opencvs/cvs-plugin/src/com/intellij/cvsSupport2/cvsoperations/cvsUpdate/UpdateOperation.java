@@ -141,15 +141,20 @@ public class UpdateOperation extends CvsOperationOnFiles {
     return CvsHandler.UNKNOWN_COUNT;
   }
 
+  // LibreCVS upstream-patch: a file belongs to the VCS of its directory, also when the IDE ignores its name (such as
+  // .DS_Store, for which getVcsFor answers null), so that Update removes, writes and sends it like any other file.
   @Override
   public boolean fileIsUnderProject(final VirtualFile file) {
-    return super.fileIsUnderProject(file) && myVcsManager.getVcsFor(file) == myVcs;
+    final VirtualFile owner = file.isDirectory() || file.getParent() == null ? file : file.getParent();
+    return super.fileIsUnderProject(file) && myVcsManager.getVcsFor(owner) == myVcs;
   }
 
   @Override
   public boolean fileIsUnderProject(File file) {
+    // LibreCVS upstream-patch: as above; a file Update has just removed is no longer there and is judged the same way.
+    final File owner = file.isDirectory() || file.getParentFile() == null ? file : file.getParentFile();
     // LibreCVS upstream-patch: VcsContextFactory.SERVICE is scheduled for removal; getInstance() returns the same service.
-    final FilePath path = VcsContextFactory.getInstance().createFilePathOn(file);
+    final FilePath path = VcsContextFactory.getInstance().createFilePathOn(owner);
     if (!super.fileIsUnderProject(file)) {
       return false;
     }

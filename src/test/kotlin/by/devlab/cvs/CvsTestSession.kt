@@ -378,7 +378,8 @@ class CvsTestSession : BeforeAllCallback, AfterAllCallback, AfterEachCallback {
         val configuration = CvsConfiguration.getInstance(project)
         val previousRevision = configuration.UPDATE_DATE_OR_REVISION_SETTINGS
         val previousMerge = Triple(configuration.MERGING_MODE, configuration.MERGE_WITH_BRANCH1_NAME, configuration.MERGE_WITH_BRANCH2_NAME)
-        val updated = UpdatedFiles.create()
+        // The IDE asks the environment for its own groups (CVS conflict kinds) before an update.
+        val updated = UpdatedFiles.create().also { environment.fillGroups(it) }
         try {
             configuration.UPDATE_DATE_OR_REVISION_SETTINGS = DateOrRevisionSettings().apply {
                 if (options.branch != null) {
