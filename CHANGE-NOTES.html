@@ -1,3 +1,9 @@
+<h2>1.1.3</h2>
+<p>Released 2026-12-20.</p>
+<h3>Fixes</h3>
+<ul>
+<li><b>Update now deletes files removed in the repository even when the IDE hides them by name</b>, such as <code>web/css/.DS_Store</code> (the names listed in <b>Settings → Editor → File Types → Ignored Files and Folders</b>). Until now such a file stayed in the working copy, and the commit that removed it stayed in the <b>Incoming</b> tab as <b>[partial]</b> after every Update. After the next Update the file is gone and such a commit leaves Incoming. A file you have edited locally is kept, as for any other file removed in the repository.</li>
+</ul>
 <h2>1.1.2</h2>
 <p>Released 2026-12-17.</p>
 <h3>A refused login asks for another password</h3>
